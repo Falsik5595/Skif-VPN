@@ -11,6 +11,12 @@
 |---|---|
 | ![Skif — Подключение](screenshot-connect.png) | ![Skif — Маршрутизация](screenshot-routing.png) |
 
+### Скриншоты (Android)
+
+| Подключение | Локальный прокси | Маршрутизация и AdGuard |
+|---|---|---|
+| <img src="android-connect.png" width="240" alt="Skif Android — Подключение"> | <img src="android-proxy.png" width="240" alt="Skif Android — Прокси"> | <img src="android-routing.png" width="240" alt="Skif Android — Маршрутизация"> |
+
 ## Скачать
 
 - **Windows (64-bit, Windows 10/11):** [Skif-Setup.exe](https://github.com/Falsik5595/Skif-VPN/releases/latest/download/Skif-Setup.exe) (`93.2 МБ`)
