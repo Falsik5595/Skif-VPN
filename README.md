@@ -33,7 +33,7 @@
 | Файл | SHA-256 | VirusTotal |
 |---|---|---|
 | `Skif-Setup.exe` | `3700d544e7a2519505eb112522cda0d01e468bd342d89513b17b7e0ae098fec0` | [Проверить хэш](https://www.virustotal.com/gui/file/3700d544e7a2519505eb112522cda0d01e468bd342d89513b17b7e0ae098fec0) |
-| `Skif.apk` | `233d5f0d3a24a667a9637a866f2b98ab486a0881971f6e0817fdbd66cbbc0524` | [Проверить хэш](https://www.virustotal.com/gui/file/233d5f0d3a24a667a9637a866f2b98ab486a0881971f6e0817fdbd66cbbc0524) |
+| `Skif.apk` | `8bc7fb2340e1ccba3911ece2077707a5d6cb8beb2b8a335b11a7074118c9c76a` | [Проверить хэш](https://www.virustotal.com/gui/file/8bc7fb2340e1ccba3911ece2077707a5d6cb8beb2b8a335b11a7074118c9c76a) |
 
 ---
 
