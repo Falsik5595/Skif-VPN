@@ -21,6 +21,9 @@ public static class WindowsIntegrationService
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
     public static void ApplyWindowTitleBarTheme(IntPtr hwnd, bool isDark)
     {
         if (hwnd == IntPtr.Zero) return;
@@ -268,8 +271,15 @@ public static class WindowsIntegrationService
         }
 
         IntPtr hIcon = bmp.GetHicon();
-        using var tmp = Icon.FromHandle(hIcon);
-        return (Icon)tmp.Clone();
+        try
+        {
+            using var tmp = Icon.FromHandle(hIcon);
+            return (Icon)tmp.Clone();
+        }
+        finally
+        {
+            DestroyIcon(hIcon);
+        }
     }
 
     private static GraphicsPath RoundedRect(RectangleF bounds, float radius)

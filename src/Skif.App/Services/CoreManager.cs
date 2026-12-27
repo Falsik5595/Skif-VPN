@@ -660,7 +660,7 @@ public sealed class CoreManager : IDisposable
     public async Task<List<ActiveConnectionInfo>> GetActiveConnectionsAsync()
     {
         var list = new List<ActiveConnectionInfo>();
-        if (Status.State != "connected" || Status.ActiveCore != "sing-box")
+        if (Status.State != "connected" || Status.ActiveCore?.Contains("sing-box", StringComparison.OrdinalIgnoreCase) != true)
             return list;
 
         try
@@ -723,7 +723,7 @@ public sealed class CoreManager : IDisposable
 
     public async Task CloseConnectionAsync(string connectionId)
     {
-        if (Status.State != "connected" || Status.ActiveCore != "sing-box") return;
+        if (Status.State != "connected" || Status.ActiveCore?.Contains("sing-box", StringComparison.OrdinalIgnoreCase) != true) return;
         try
         {
             var port = _activeClashApiPort;

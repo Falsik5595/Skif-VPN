@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Skif.Services;
@@ -13,6 +14,7 @@ public sealed class UpdateCheckResult
     public string? VersionLabel { get; set; }
     public string? DownloadUrl { get; set; }
     public string? AssetName { get; set; }
+    public string? ExpectedSha256 { get; set; }
     public string? ReleasePageUrl { get; set; }
     public string Message { get; set; } = string.Empty;
 }
@@ -51,15 +53,18 @@ public sealed class UpdateService
         var currentVer = GetCurrentVersion();
         var currentStr = $"{currentVer.Major}.{currentVer.Minor}.{currentVer.Build}";
 
+#if DEBUG
         // 1. Check local dev staging folder (dist_next) first so local builds never interrupt VPN
         var local = CheckLocalStaging(currentStr);
         if (local.Available)
             return local;
+#endif
 
         // 2. Check GitHub Releases (Falsik5595/Skif-VPN)
         return await CheckGitHubReleaseAsync(currentVer, currentStr, ct);
     }
 
+#if DEBUG
     private UpdateCheckResult CheckLocalStaging(string currentStr)
     {
         var result = new UpdateCheckResult
@@ -113,6 +118,7 @@ public sealed class UpdateService
             return result;
         }
     }
+#endif
 
     private async Task<UpdateCheckResult> CheckGitHubReleaseAsync(Version currentVer, string currentStr, CancellationToken ct)
     {
@@ -142,6 +148,7 @@ public sealed class UpdateService
 
             string? downloadUrl = null;
             string? assetName = null;
+            string? expectedSha256 = null;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
                 // Prefer Skif-Setup.exe installer
@@ -153,6 +160,12 @@ public sealed class UpdateService
                     {
                         downloadUrl = a.TryGetProperty("browser_download_url", out var dEl) ? dEl.GetString() : null;
                         assetName = name;
+                        if (a.TryGetProperty("digest", out var digEl))
+                        {
+                            var dig = digEl.GetString();
+                            if (!string.IsNullOrWhiteSpace(dig) && dig.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                                expectedSha256 = dig["sha256:".Length..].Trim();
+                        }
                         break;
                     }
                 }
@@ -162,6 +175,7 @@ public sealed class UpdateService
             result.VersionLabel = string.IsNullOrWhiteSpace(tag) ? null : tag;
             result.DownloadUrl = downloadUrl;
             result.AssetName = assetName;
+            result.ExpectedSha256 = expectedSha256;
 
             if (remoteVer != null && remoteVer > currentVer)
             {
@@ -228,6 +242,23 @@ public sealed class UpdateService
                 await netStream.CopyToAsync(fileStream, ct);
             }
 
+            if (string.IsNullOrWhiteSpace(check.ExpectedSha256))
+            {
+                try { File.Delete(targetSetup); } catch { }
+                throw new InvalidOperationException("GitHub API не вернул SHA-256 контрольную сумму для установщика. Запуск отменён в целях безопасности.");
+            }
+
+            await using (var verifyStream = File.OpenRead(targetSetup))
+            {
+                var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(verifyStream, ct));
+                if (!string.Equals(actualHash, check.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    verifyStream.Close();
+                    try { File.Delete(targetSetup); } catch { }
+                    throw new InvalidOperationException("Контрольная сумма SHA-256 скачанного установщика не совпадает с релизом GitHub. Запуск отменён.");
+                }
+            }
+
             Process.Start(new ProcessStartInfo
             {
                 FileName = targetSetup,
@@ -236,6 +267,7 @@ public sealed class UpdateService
             return true;
         }
 
+#if DEBUG
         // Local dist_next staging swap
         var scriptPath = Path.Combine(_runtimeDir, "apply-update.ps1");
         var exePath = Path.Combine(_appDir, "Skif.exe");
@@ -283,7 +315,12 @@ if (Test-Path $exe) {
         };
         Process.Start(psi);
         return true;
+#else
+        return false;
+#endif
     }
 
+#if DEBUG
     private static string EscapePs(string s) => s.Replace("'", "''");
+#endif
 }
