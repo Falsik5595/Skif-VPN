@@ -10,7 +10,7 @@ public sealed class UpdateCheckResult
     public bool Available { get; set; }
     public string Source { get; set; } = "none"; // none | local | github
     public string SourceDirectory { get; set; } = string.Empty;
-    public string CurrentVersion { get; set; } = "1.0.0";
+    public string CurrentVersion { get; set; } = "1.0.2";
     public string? VersionLabel { get; set; }
     public string? DownloadUrl { get; set; }
     public string? AssetName { get; set; }
