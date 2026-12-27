@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="gradBypass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06b6d4" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+  </defs>
+  <circle cx="256" cy="256" r="256" fill="url(#gradBypass)" />
+  <!-- Unlocked padlock -->
+  <path d="M256 120 C210 120 180 150 180 196 L180 230 L150 230 C134 230 120 244 120 260 L120 390 C120 406 134 420 150 420 L362 420 C378 420 392 406 392 390 L392 260 C392 244 378 230 362 230 L220 230 L220 196 C220 170 236 156 256 156 C276 156 292 170 292 196 L332 196 C332 150 302 120 256 120 Z" fill="#ffffff" />
+  <circle cx="256" cy="315" r="18" fill="#0284c7" />
+  <path d="M251 315 L261 315 L264 365 L248 365 Z" fill="#0284c7" />
+</svg>
