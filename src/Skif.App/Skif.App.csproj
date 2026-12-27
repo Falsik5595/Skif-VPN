@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Skif</AssemblyName>
     <RootNamespace>Skif</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.2</Version>
     <Company>Skif</Company>
     <Product>Skif VPN Client</Product>
   </PropertyGroup>
