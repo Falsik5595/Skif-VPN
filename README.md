@@ -5,20 +5,29 @@
 [![Latest Release](https://img.shields.io/github/v/release/Falsik5595/Skif-VPN?label=release)](https://github.com/Falsik5595/Skif-VPN/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Скачать (`v1.0.0`)
+## Скриншоты (Windows)
 
-- **Windows (64-bit, Windows 10/11):** [Skif-Setup.exe](https://github.com/Falsik5595/Skif-VPN/releases/download/v1.0.0/Skif-Setup.exe) (`93.2 МБ`)
-- **Android (7.0+ / API 24, `arm64-v8a`, v1.6.0):** [Skif.apk](https://github.com/Falsik5595/Skif-VPN/releases/download/v1.0.0/Skif.apk) (`31.4 МБ`)
+| Подключение и трафик | Мульти-серверная маршрутизация |
+|---|---|
+| ![Skif — Подключение](screenshot-connect.png) | ![Skif — Маршрутизация](screenshot-routing.png) |
+
+## Скачать
+
+- **Windows (64-bit, Windows 10/11):** [Skif-Setup.exe](https://github.com/Falsik5595/Skif-VPN/releases/latest/download/Skif-Setup.exe) (`93.2 МБ`)
+- **Android (7.0+ / API 24, `arm64-v8a`):** [Skif.apk](https://github.com/Falsik5595/Skif-VPN/releases/latest/download/Skif.apk) (`31.4 МБ`)
+
+> Ссылки выше всегда ведут на **последний релиз** (`releases/latest`).  
+> У Android-клиента собственная нумерация версий (в релизе `v1.0.0` приложен `Skif.apk` версии `1.6.0`).
 
 > **Почему установщик `Skif-Setup.exe` весит 93.2 МБ?**  
 > В один автономный файл уже включены: `.NET 9 Runtime`, оба ядра (`sing-box` и `xray-core`), драйвер `wintun.dll`, локальные базы `geoip`/`geosite`/`.srs` и фильтр AdGuard. На чистой Windows не требуется ничего докачивать.
 
-### Контрольные суммы (SHA-256)
+### Контрольные суммы (`v1.0.0`, SHA-256)
 
-| Файл | SHA-256 |
-|---|---|
-| `Skif-Setup.exe` | `3700d544e7a2519505eb112522cda0d01e468bd342d89513b17b7e0ae098fec0` |
-| `Skif.apk` | `233d5f0d3a24a667a9637a866f2b98ab486a0881971f6e0817fdbd66cbbc0524` |
+| Файл | SHA-256 | VirusTotal |
+|---|---|---|
+| `Skif-Setup.exe` | `3700d544e7a2519505eb112522cda0d01e468bd342d89513b17b7e0ae098fec0` | [Проверить хэш](https://www.virustotal.com/gui/file/3700d544e7a2519505eb112522cda0d01e468bd342d89513b17b7e0ae098fec0) |
+| `Skif.apk` | `233d5f0d3a24a667a9637a866f2b98ab486a0881971f6e0817fdbd66cbbc0524` | [Проверить хэш](https://www.virustotal.com/gui/file/233d5f0d3a24a667a9637a866f2b98ab486a0881971f6e0817fdbd66cbbc0524) |
 
 ---
 
@@ -59,10 +68,10 @@
 2. При необходимости разрешите установку из браузера.
 
 ### Статус исходного кода
-В этом репозитории сейчас публикуются готовые релизные сборки. Личные данные, подписки и настройки хранятся исключительно локально (`%APPDATA%\Skif\` на Windows) и не передаются разработчикам. Перед запуском можно сверить контрольные суммы SHA-256 выше (а также проверить файлы на VirusTotal).
+В этом репозитории сейчас публикуются готовые релизные сборки. Личные данные, подписки и настройки хранятся исключительно локально (`%APPDATA%\Skif\` на Windows) и не передаются разработчикам. Перед запуском можно сверить контрольные суммы SHA-256 и отчёты VirusTotal выше.
 
 ---
 
 ## Лицензия
 
-Распространяется под лицензией [MIT](LICENSE).
+[MIT](LICENSE) — распространяется на материалы репозитория и опубликованные сборки (исходный код клиента в данный момент не опубликован).
