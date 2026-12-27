@@ -501,13 +501,15 @@ internal sealed class InstallerForm : Form
 
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
                 var entries = archive.Entries.Where(e => !string.IsNullOrEmpty(e.Name)).ToList();
+                var installedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var installedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var rootWithSep = Path.GetFullPath(targetDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
                 int total = Math.Max(1, entries.Count);
 
                 for (int i = 0; i < entries.Count; i++)
                 {
                     var entry = entries[i];
                     var destPath = Path.GetFullPath(Path.Combine(targetDir, entry.FullName));
-                    var rootWithSep = Path.GetFullPath(targetDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
                     if (!destPath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException($"Небезопасный путь в архиве: {entry.FullName}");
 
@@ -516,13 +518,20 @@ internal sealed class InstallerForm : Form
 
                     entry.ExtractToFile(destPath, overwrite: true);
 
+                    var relPath = destPath[rootWithSep.Length..];
+                    var firstSep = relPath.IndexOfAny(['\\', '/']);
+                    if (firstSep > 0)
+                        installedDirs.Add(relPath[..firstSep]);
+                    else
+                        installedFiles.Add(relPath);
+
                     int pct = (int)Math.Round(((i + 1) * 90.0) / total);
                     BeginInvoke(() => UpdateProgress(pct, $"Распаковка: {entry.FullName}"));
                 }
 
                 // Write clean Uninstall.cmd
                 BeginInvoke(() => UpdateProgress(93, "Создание ярлыков и записи удаления..."));
-                WriteUninstallScript(targetDir);
+                WriteUninstallScript(targetDir, installedFiles, installedDirs);
 
                 var exePath = Path.Combine(targetDir, "Skif.exe");
                 var iconPath = Path.Combine(targetDir, "skif.ico");
@@ -567,19 +576,35 @@ internal sealed class InstallerForm : Form
         _progressDetail.Text = detail;
     }
 
-    private static void WriteUninstallScript(string targetDir)
+    private static void WriteUninstallScript(string targetDir, IEnumerable<string> installedFiles, IEnumerable<string> installedDirs)
     {
-        var script = $"""
-@echo off
-chcp 65001 >nul
-echo Удаление Skif VPN...
-taskkill /IM Skif.exe /F >nul 2>&1
-reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SkifVPN" /f >nul 2>&1
-del /F /Q "%USERPROFILE%\Desktop\Skif VPN.lnk" >nul 2>&1
-rd /S /Q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Skif VPN" >nul 2>&1
-start "" /min cmd /c "timeout /t 1 /nobreak >nul & rd /S /Q "{targetDir}""
-""";
-        File.WriteAllText(Path.Combine(targetDir, "Uninstall.cmd"), script, System.Text.Encoding.UTF8);
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("@echo off");
+        sb.AppendLine("chcp 65001 >nul");
+        sb.AppendLine("echo Удаление Skif VPN...");
+        sb.AppendLine("taskkill /IM Skif.exe /F >nul 2>&1");
+        sb.AppendLine("reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SkifVPN\" /f >nul 2>&1");
+        sb.AppendLine("del /F /Q \"%USERPROFILE%\\Desktop\\Skif VPN.lnk\" >nul 2>&1");
+        sb.AppendLine("rd /S /Q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Skif VPN\" >nul 2>&1");
+        sb.AppendLine("timeout /t 1 /nobreak >nul");
+
+        // Remove only the exact files and subdirectories installed by Skif
+        foreach (var file in installedFiles.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        {
+            var safeFile = Path.Combine(targetDir, file);
+            sb.AppendLine($"del /F /Q \"{safeFile}\" >nul 2>&1");
+        }
+        foreach (var dir in installedDirs.OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+        {
+            var safeDir = Path.Combine(targetDir, dir);
+            sb.AppendLine($"rd /S /Q \"{safeDir}\" >nul 2>&1");
+        }
+
+        // Remove Uninstall.cmd itself and the target folder ONLY if it is empty
+        var uninstallPath = Path.Combine(targetDir, "Uninstall.cmd");
+        sb.AppendLine($"start \"\" /min cmd /c \"timeout /t 1 /nobreak >nul & del /F /Q \"{uninstallPath}\" >nul 2>&1 & rmdir \"{targetDir}\" >nul 2>&1\"");
+
+        File.WriteAllText(uninstallPath, sb.ToString(), System.Text.Encoding.UTF8);
     }
 
     private static void RegisterUninstallEntry(string targetDir, string exePath, string iconPath)
