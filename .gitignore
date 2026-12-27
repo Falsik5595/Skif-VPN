@@ -1,0 +1,32 @@
+﻿# Build outputs & tools
+bin/
+obj/
+dist/
+dist_next/
+installer_out/
+payload.zip
+.tools/
+.vs/
+*.pdb
+*.exe
+*.apk
+*.zip
+
+# Local user data & secrets
+state.json
+state.json.backup
+*.tmp
+runtime/
+webview2/
+*.db
+*.log
+*.conf
+*.key
+*.pem
+*.jks
+*.keystore
+local.properties
+gradle.properties
+.cxx/
+.gradle/
+.env
