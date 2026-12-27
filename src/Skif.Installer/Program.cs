@@ -123,7 +123,7 @@ internal sealed class InstallerForm : Form
         };
         var subLbl = new Label
         {
-            Text = "Версия 1.0.0 · sing-box + xray-core для Windows",
+            Text = "Версия 1.0.2 · sing-box + xray-core для Windows",
             Font = new Font("Segoe UI", 9f),
             ForeColor = InkSecondary,
             Location = new Point(79, 48),
@@ -602,7 +602,7 @@ internal sealed class InstallerForm : Form
 
         // Remove Uninstall.cmd itself and the target folder ONLY if it is empty
         var uninstallPath = Path.Combine(targetDir, "Uninstall.cmd");
-        sb.AppendLine($"start \"\" /min cmd /c \"timeout /t 1 /nobreak >nul & del /F /Q \"{uninstallPath}\" >nul 2>&1 & rmdir \"{targetDir}\" >nul 2>&1\"");
+        sb.AppendLine($"start \"\" /min cmd /c \"\"timeout /t 1 /nobreak >nul & del /F /Q \"{uninstallPath}\" >nul 2>&1 & rmdir \"{targetDir}\" >nul 2>&1\"\"");
 
         File.WriteAllText(uninstallPath, sb.ToString(), System.Text.Encoding.UTF8);
     }
@@ -614,7 +614,7 @@ internal sealed class InstallerForm : Form
             using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\SkifVPN");
             if (key == null) return;
             key.SetValue("DisplayName", "Skif VPN");
-            key.SetValue("DisplayVersion", "1.0.0");
+            key.SetValue("DisplayVersion", "1.0.2");
             key.SetValue("Publisher", "Skif");
             key.SetValue("InstallLocation", targetDir);
             key.SetValue("DisplayIcon", File.Exists(iconPath) ? iconPath : exePath);
