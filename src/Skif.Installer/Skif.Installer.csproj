@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Skif-Setup</AssemblyName>
+    <RootNamespace>Skif.Installer</RootNamespace>
+    <ApplicationIcon>..\..\dist\skif.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>Skif VPN Installer</Product>
+    <Title>Skif VPN — Установка</Title>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="payload.zip" LogicalName="Skif.Installer.payload.zip" />
+  </ItemGroup>
+
+</Project>
