@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Skif</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Навигация">
+      <div class="brand">
+        <svg class="brand-mark" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <rect width="28" height="28" rx="6" fill="var(--accent)"/>
+          <path d="M6.5 16.5C8.5 10.5 16.5 8.5 21.5 11.5" stroke="var(--on-accent)" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M21.5 11.5C19.5 17.5 11.5 19.5 6.5 16.5" stroke="var(--on-accent)" stroke-width="2.4" stroke-linecap="round" opacity="0.82"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">Skif</span>
+          <span class="brand-sub" id="sidebarCoreBadge">Готов</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Разделы Skif">
+        <button type="button" class="nav-item is-active" data-view="connect" aria-current="page">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v8"/>
+            <path d="M18.36 6.64a9 9 0 1 1-12.72 0"/>
+          </svg>
+          <span>Подключение</span>
+        </button>
+        <button type="button" class="nav-item" data-view="servers">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="6" rx="1.5"/>
+            <rect x="3" y="14" width="18" height="6" rx="1.5"/>
+            <circle cx="7" cy="7" r="0.8" fill="currentColor"/>
+            <circle cx="7" cy="17" r="0.8" fill="currentColor"/>
+          </svg>
+          <span>Серверы</span>
+          <span class="nav-count" id="navServerCount">0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="routing">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="6" cy="6" r="2.5"/>
+            <circle cx="18" cy="6" r="2.5"/>
+            <circle cx="18" cy="18" r="2.5"/>
+            <path d="M8.5 6h7"/>
+            <path d="M6 8.5v3.5a6 6 0 0 0 6 6h3.5"/>
+          </svg>
+          <span>Маршрутизация</span>
+        </button>
+        <button type="button" class="nav-item" data-view="monitor">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12h4l3-7 4 14 3-7h4"/>
+          </svg>
+          <span>Монитор</span>
+        </button>
+        <button type="button" class="nav-item" data-view="settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"/>
+            <line x1="4" y1="17" x2="20" y2="17"/>
+            <circle cx="9" cy="7" r="2.5" fill="var(--surface)"/>
+            <circle cx="15" cy="17" r="2.5" fill="var(--surface)"/>
+          </svg>
+          <span>Настройки</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-chip" id="sidebarStatusChip">
+          <span class="status-dot" id="sidebarStatusDot" aria-hidden="true"></span>
+          <span id="sidebarStatusText">Отключен</span>
+        </div>
+        <button type="button" class="icon-btn" id="quickThemeBtn" aria-label="Переключить тему" title="Сменить тему">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main-content" id="mainContent">
+      <!-- Global error banner -->
+      <div class="alert-banner is-hidden" id="globalErrorBanner" role="alert">
+        <div class="alert-body">
+          <strong class="alert-title">Ошибка соединения</strong>
+          <p class="alert-message" id="globalErrorText"></p>
+        </div>
+        <div class="alert-actions">
+          <button type="button" class="btn btn-secondary btn-sm is-hidden" id="bannerAdminBtn">Перезапустить от администратора</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="bannerDismissBtn" aria-label="Закрыть уведомление">Закрыть</button>
+        </div>
+      </div>
+
+      <!-- VIEW 1: CONNECT (Mullvad state strip + Surge 2-column hairline workspace) -->
+      <section class="view is-active" id="view-connect" aria-labelledby="heading-connect">
+        <h1 id="heading-connect" class="sr-only">Подключение</h1>
+        <header class="connect-state-strip" id="connectStateStrip">
+          <div class="connect-state-left">
+            <div class="state-kicker">
+              <span class="state-label" id="connStateLabel">Отключен</span>
+              <span class="uptime-label mono" id="connUptime">00:00:00</span>
+            </div>
+            <strong class="active-node-name" id="activeNodeName">Сервер не выбран</strong>
+            <span class="active-node-detail mono" id="activeNodeDetail">Добавьте подписку в разделе «Серверы»</span>
+          </div>
+          <div class="connect-state-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btnChangeNode">Сменить</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnFastestNode">Лучший узел</button>
+            <button type="button" class="connect-cta" id="btnMainConnect">
+              <span class="connect-cta-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3v8"/>
+                  <path d="M18.36 6.64a9 9 0 1 1-12.72 0"/>
+                </svg>
+              </span>
+              <span id="btnMainConnectText">Подключить</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="connect-grid">
+          <!-- Left: Controls & Key-Value Details -->
+          <div class="panel connect-primary">
+            <div class="control-group">
+              <span class="field-caption">Режим сети</span>
+              <div class="segmented" role="group" aria-label="Режим сети">
+                <button type="button" class="seg-btn is-active" data-mode="proxy" id="modeBtnProxy">Системный прокси</button>
+                <button type="button" class="seg-btn" data-mode="tun" id="modeBtnTun">TUN (весь ПК)</button>
+              </div>
+              <p class="helper-text" id="tunHelperText">Системный прокси не требует прав администратора. TUN перехватывает игры, Discord и Telegram.</p>
+            </div>
+
+            <div class="control-group">
+              <label class="field-caption" for="quickPresetSelect">Маршрутизация</label>
+              <select class="select-input" id="quickPresetSelect">
+                <option value="all">Весь трафик через VPN</option>
+                <option value="ru_direct">РФ-сайты и локалка напрямую</option>
+                <option value="selected_only">Только выбранные сайты и приложения</option>
+              </select>
+            </div>
+
+            <div class="summary-rows">
+              <div class="summary-row">
+                <span class="muted-text">Ядро</span>
+                <span class="mono" id="summaryCore">Авто (sing-box / xray)</span>
+              </div>
+              <div class="summary-row">
+                <span class="muted-text">Failover</span>
+                <span id="summaryFailover">Включен (при обрыве)</span>
+              </div>
+              <div class="summary-row">
+                <span class="muted-text">AdGuard</span>
+                <span id="summaryAdGuard">Стандарт</span>
+              </div>
+              <div class="summary-row">
+                <span class="muted-text">Порты</span>
+                <span class="mono" id="summaryPorts">HTTP 10809 / SOCKS 10808</span>
+              </div>
+              <div class="summary-row is-hidden" id="summaryPacketLossRow">
+                <span class="muted-text">Тест сети</span>
+                <span class="mono net-test-badge" id="summaryPacketLoss">Потеря 0%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Live Throughput -->
+          <div class="panel connect-telemetry">
+            <div class="panel-head">
+              <h2>Трафик</h2>
+              <span class="mono muted-text" id="telemetryEngineLabel">Ожидание</span>
+            </div>
+
+            <div class="speed-metrics">
+              <div class="metric-item">
+                <span class="field-caption">Вход</span>
+                <strong class="metric-value mono" id="speedDownVal">0 Б/с</strong>
+                <span class="metric-sub mono" id="totalDownVal">Всего: 0 Б</span>
+              </div>
+              <div class="metric-item">
+                <span class="field-caption">Выход</span>
+                <strong class="metric-value mono" id="speedUpVal">0 Б/с</strong>
+                <span class="metric-sub mono" id="totalUpVal">Всего: 0 Б</span>
+              </div>
+            </div>
+
+            <div class="chart-wrap">
+              <svg id="speedChart" class="speed-chart" viewBox="0 0 420 140" preserveAspectRatio="none" role="img" aria-label="График текущей скорости соединения">
+                <line x1="0" y1="47" x2="420" y2="47" class="chart-grid-line"/>
+                <line x1="0" y1="93" x2="420" y2="93" class="chart-grid-line"/>
+                <path id="chartDownArea" class="chart-down-area" d=""/>
+                <path id="chartDownLine" class="chart-down-line" d=""/>
+                <path id="chartUpLine" class="chart-up-line" d=""/>
+              </svg>
+              <div class="chart-legend">
+                <span><i class="legend-swatch swatch-down"></i>Входящий</span>
+                <span><i class="legend-swatch swatch-up"></i>Исходящий</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1-Click IP & Service Check Strip -->
+        <div class="panel service-check-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Проверка IP и сервисов</h2>
+              <span class="muted-text" id="netCheckIpSummary">Не проверялось</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnRunNetCheck">Проверить</button>
+          </div>
+          <div class="service-grid is-hidden" id="serviceCheckGrid"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: SERVERS & SUBSCRIPTIONS -->
+      <section class="view" id="view-servers" aria-labelledby="heading-servers">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-servers">Серверы</h1>
+            <p class="view-subtitle">Подписки, URI и JSON. Вставка по Ctrl+V.</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-primary" id="btnOpenAddModal">Добавить</button>
+            <button type="button" class="btn btn-secondary" id="btnPasteClipboard">Из буфера</button>
+            <button type="button" class="btn btn-secondary" id="btnTestAll">Пинг всех</button>
+          </div>
+        </header>
+
+        <!-- Subscriptions bar -->
+        <div class="subs-section is-hidden" id="subsSection">
+          <div class="section-bar">
+            <h2>Подписки</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshAllSubs">Обновить все</button>
+          </div>
+          <div class="subs-list" id="subsList"></div>
+        </div>
+
+        <!-- Subscription filter chips -->
+        <div class="sub-filter-bar is-hidden" id="subFilterBar" role="tablist" aria-label="Фильтр серверов по подпискам"></div>
+
+        <!-- Filter toolbar -->
+        <div class="toolbar">
+          <label class="sr-only" for="serverSearchInput">Поиск серверов</label>
+          <input type="search" class="text-input search-input" id="serverSearchInput" placeholder="Поиск по имени, адресу или протоколу...">
+          <div class="toolbar-right">
+            <label class="sr-only" for="serverSortSelect">Сортировка</label>
+            <select class="select-input select-sm" id="serverSortSelect">
+              <option value="default">По порядку</option>
+              <option value="ping">Сначала быстрые</option>
+              <option value="name">По названию</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Loading indicator -->
+        <div class="inline-status is-hidden" id="serversLoadingBar" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="serversLoadingText">Проверка задержки серверов...</span>
+        </div>
+
+        <!-- Empty state -->
+        <div class="empty-state is-hidden" id="serversEmptyState">
+          <h2>Серверов пока нет</h2>
+          <p>Добавьте ссылку подписки от провайдера, вставьте строку <code>vless://</code>, <code>hy2://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>wg://</code> или сырой JSON-конфиг.</p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-primary" id="btnEmptyAdd">Добавить подписку или ссылку</button>
+            <button type="button" class="btn btn-secondary" id="btnEmptyPaste">Вставить из буфера</button>
+          </div>
+        </div>
+
+        <!-- Server table -->
+        <div class="panel table-panel is-hidden" id="serversTablePanel">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Сервер</th>
+                <th>Протокол</th>
+                <th>Адрес</th>
+                <th class="col-num">Задержка</th>
+                <th class="col-actions">Действия</th>
+              </tr>
+            </thead>
+            <tbody id="serversTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 3: ROUTING -->
+      <section class="view" id="view-routing" aria-labelledby="heading-routing">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-routing">Маршрутизация</h1>
+            <p class="view-subtitle">Пресеты, AdGuard и правила по доменам, IP и .exe.</p>
+          </div>
+        </header>
+
+        <div class="preset-grid" role="radiogroup" aria-label="Пресет маршрутизации">
+          <button type="button" class="preset-card" data-preset="all" role="radio" aria-checked="false">
+            <strong>Весь трафик через VPN</strong>
+            <span>Все внешние сайты и программы идут через туннель, локальная сеть остается напрямую.</span>
+          </button>
+          <button type="button" class="preset-card" data-preset="ru_direct" role="radio" aria-checked="true">
+            <strong>РФ-сайты и локалка напрямую</strong>
+            <span>Домены .ru/.рф, российские IP и локальная сеть идут напрямую, остальной мир через VPN.</span>
+          </button>
+          <button type="button" class="preset-card" data-preset="selected_only" role="radio" aria-checked="false">
+            <strong>Только выбранные через VPN</strong>
+            <span>Весь трафик идет напрямую, кроме доменов, IP и .exe из списка правил ниже с действием «Через VPN».</span>
+          </button>
+        </div>
+
+        <div class="panel setting-strip">
+          <div class="setting-strip-text">
+            <strong>Применять правила Skif к сырым JSON-конфигам</strong>
+            <span>Сырые JSON-конфиги sing-box и Xray сохраняют выбранный пресет и сплит-туннелинг.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="chkInjectRawJson" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <!-- Built-in AdGuard Panel -->
+        <div class="panel adguard-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Встроенный AdGuard</h2>
+              <span class="muted-text">Блокировка рекламы и трекеров на уровне DNS и маршрутов (AdGuard DNS Filter + DoH).</span>
+            </div>
+            <span class="tag tag-direct mono" id="adGuardBlockedBadge">Заблокировано: 0</span>
+          </div>
+
+          <div class="segmented" role="group" aria-label="Режим AdGuard">
+            <button type="button" class="seg-btn" data-adguard-mode="off">Выключен</button>
+            <button type="button" class="seg-btn is-active" data-adguard-mode="standard">Стандарт (реклама)</button>
+            <button type="button" class="seg-btn" data-adguard-mode="family">Семейная защита</button>
+          </div>
+
+          <form class="whitelist-form" id="adGuardWhitelistForm">
+            <label class="sr-only" for="adGuardWhitelistInput">Домен для белого списка AdGuard</label>
+            <input type="text" class="text-input" id="adGuardWhitelistInput" placeholder="Добавить домен в белый список (например: example.com)">
+            <button type="submit" class="btn btn-secondary">В белый список</button>
+          </form>
+
+          <div class="chip-wrap" id="adGuardWhitelistTags"></div>
+
+          <div class="blocked-feed is-hidden" id="adGuardBlockedFeed">
+            <span class="field-caption">Недавно заблокировано (нажмите, чтобы разрешить):</span>
+            <div class="chip-wrap" id="adGuardBlockedTags"></div>
+          </div>
+        </div>
+
+        <div class="panel rules-panel">
+          <div class="panel-head">
+            <h2>Пользовательские правила</h2>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPickProcess">Выбрать процесс (.exe)</button>
+          </div>
+
+          <!-- Quick multi-server presets -->
+          <div class="quick-presets-strip">
+            <div class="quick-preset-row">
+              <div class="quick-preset-info">
+                <strong>Gemini / Google AI</strong>
+                <span class="muted-text">gemini.google.com, aistudio.google.com, generativelanguage.googleapis.com и др.</span>
+              </div>
+              <div class="quick-preset-controls">
+                <label class="sr-only" for="presetGeminiServerSelect">Сервер для Gemini</label>
+                <select class="select-input select-sm" id="presetGeminiServerSelect"></select>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnApplyGeminiPreset">Применить</button>
+              </div>
+            </div>
+            <div class="quick-preset-row">
+              <div class="quick-preset-info">
+                <strong>Titanfall 2 / EA</strong>
+                <span class="muted-text">Titanfall2.exe, NorthstarLauncher.exe, EADesktop.exe</span>
+              </div>
+              <div class="quick-preset-controls">
+                <label class="sr-only" for="presetTf2ServerSelect">Сервер для Titanfall 2</label>
+                <select class="select-input select-sm" id="presetTf2ServerSelect"></select>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnApplyTf2Preset">Применить</button>
+              </div>
+            </div>
+          </div>
+
+          <form class="rule-form" id="addRuleForm">
+            <label class="sr-only" for="ruleTypeSelect">Тип правила</label>
+            <select class="select-input" id="ruleTypeSelect">
+              <option value="domain_suffix">Домен (суффикс)</option>
+              <option value="domain_keyword">Ключевое слово</option>
+              <option value="ip_cidr">IP или CIDR</option>
+              <option value="process_name">Процесс (.exe)</option>
+            </select>
+
+            <label class="sr-only" for="ruleValueInput">Значение правила</label>
+            <input type="text" class="text-input" id="ruleValueInput" placeholder="youtube.com или Titanfall2.exe" required>
+
+            <label class="sr-only" for="ruleActionSelect">Действие</label>
+            <select class="select-input" id="ruleActionSelect">
+              <option value="proxy">Через VPN</option>
+              <option value="direct">Напрямую</option>
+              <option value="block">Блокировать</option>
+            </select>
+
+            <label class="sr-only" for="ruleServerSelect">Сервер VPN для правила</label>
+            <select class="select-input" id="ruleServerSelect" title="Какой сервер VPN использовать для этого правила"></select>
+
+            <button type="submit" class="btn btn-primary">Добавить</button>
+          </form>
+
+          <div class="empty-inline is-hidden" id="rulesEmptyState">
+            Пользовательских правил пока нет. Добавьте домен, подсеть или выберите запущенную программу.
+          </div>
+
+          <table class="data-table is-hidden" id="rulesTable">
+            <thead>
+              <tr>
+                <th>Активно</th>
+                <th>Тип</th>
+                <th>Значение</th>
+                <th>Маршрут</th>
+                <th class="col-actions">Удалить</th>
+              </tr>
+            </thead>
+            <tbody id="rulesTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 4: MONITOR & LOGS -->
+      <section class="view" id="view-monitor" aria-labelledby="heading-monitor">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-monitor">Монитор</h1>
+            <p class="view-subtitle">Соединения и журнал ядра.</p>
+          </div>
+          <div class="segmented" role="tablist" aria-label="Вкладки монитора">
+            <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-mon-tab="connections">Соединения</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-mon-tab="logs">Журнал ядра</button>
+          </div>
+        </header>
+
+        <div id="monitorConnectionsTab">
+          <div class="empty-state is-hidden" id="connsEmptyState">
+            <h2 id="connsEmptyTitle">Нет активных соединений</h2>
+            <p id="connsEmptyDesc">Подключитесь к серверу на ядре sing-box, чтобы видеть в реальном времени, куда идут процессы Windows.</p>
+          </div>
+
+          <div class="panel table-panel is-hidden" id="connsTablePanel">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Процесс</th>
+                  <th>Назначение</th>
+                  <th>Маршрут</th>
+                  <th class="col-num">Трафик</th>
+                  <th class="col-actions">Закрыть</th>
+                </tr>
+              </thead>
+              <tbody id="connsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="monitorLogsTab" class="is-hidden">
+          <div class="toolbar">
+            <div class="segmented" role="group" aria-label="Фильтр уровня журнала">
+              <button type="button" class="seg-btn is-active" data-log-level="all">Все</button>
+              <button type="button" class="seg-btn" data-log-level="info">Info</button>
+              <button type="button" class="seg-btn" data-log-level="warn">Warn</button>
+              <button type="button" class="seg-btn" data-log-level="error">Error</button>
+            </div>
+            <div class="toolbar-right">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnCopyLogs">Копировать</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnClearLogs">Очистить</button>
+            </div>
+          </div>
+
+          <div class="panel log-panel">
+            <div class="empty-inline is-hidden" id="logsEmptyState">Журнал пуст. События появятся после подключения.</div>
+            <div class="log-list mono" id="logsList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SETTINGS -->
+      <section class="view" id="view-settings" aria-labelledby="heading-settings">
+        <header class="view-header">
+          <div>
+            <h1 id="heading-settings">Настройки</h1>
+            <p class="view-subtitle">Ядро, сеть, прокси, бэкап и базы.</p>
+          </div>
+          <div class="settings-tabs" role="tablist" aria-label="Вкладки настроек">
+            <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-settings-tab="general">Основные</button>
+            <button type="button" class="seg-btn settings-tab-danger" role="tab" aria-selected="false" data-settings-tab="nettest">!! Тест сети</button>
+          </div>
+        </header>
+
+        <div class="settings-stack" id="settingsGeneralTab">
+          <div class="panel settings-group">
+            <div class="panel-head">
+              <h2>Обновления</h2>
+              <div class="header-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnCheckUpdate">Проверить обновления</button>
+                <button type="button" class="btn btn-primary btn-sm is-hidden" id="btnApplyUpdate">Установить и перезапустить</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <span class="setting-title" id="updateStatusTitle">Автопроверка при запуске включена</span>
+                <p class="setting-desc" id="updateStatusDesc">Новые сборки готовятся в папке <code>dist_next</code> без остановки VPN.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel settings-group">
+            <h2>Ядро и сеть</h2>
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setCorePref">Выбор ядра</label>
+                <p class="setting-desc">«Авто» использует sing-box для большинства протоколов и переключается на xray-core для xhttp и сырых Xray JSON.</p>
+              </div>
+              <select class="select-input select-md" id="setCorePref">
+                <option value="auto">Авто (рекомендуется)</option>
+                <option value="sing-box">Только sing-box</option>
+                <option value="xray">Только xray-core</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setHttpPort">Локальный HTTP / Mixed порт</label>
+                <p class="setting-desc">Используется для системного прокси Windows.</p>
+              </div>
+              <input type="number" class="text-input input-sm mono" id="setHttpPort" min="1024" max="65535">
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setSocksPort">Локальный SOCKS5 порт</label>
+                <p class="setting-desc">Для программ, работающих напрямую через SOCKS5.</p>
+              </div>
+              <input type="number" class="text-input input-sm mono" id="setSocksPort" min="1024" max="65535">
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setRemoteDns">Удаленный DNS (DoH)</label>
+                <p class="setting-desc">Зашифрованный DNS через туннель для защиты от утечек.</p>
+              </div>
+              <input type="text" class="text-input input-md mono" id="setRemoteDns">
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setDirectDns">Прямой DNS</label>
+                <p class="setting-desc">Используется для резолва прямых и российских доменов.</p>
+              </div>
+              <input type="text" class="text-input input-md mono" id="setDirectDns">
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setFakeIp">FakeIP в режиме TUN</label>
+                <p class="setting-desc">Ускоряет отклик DNS в TUN-режиме (рекомендуется при медленном DNS).</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setFakeIp">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="panel settings-group">
+            <h2>Стабильность и обход DPI</h2>
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setAutoFailover">Умный авто-выбор и Failover</label>
+                <p class="setting-desc">sing-box регулярно проверяет доступность узлов и незаметно переключается на самый быстрый живой сервер.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setAutoFailover">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setFailoverInterval">Интервал проверки Failover (сек)</label>
+                <p class="setting-desc">Как часто проверять отклик резервных узлов.</p>
+              </div>
+              <input type="number" class="text-input input-sm mono" id="setFailoverInterval" min="30" max="3600">
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setDpiFragment">Фрагментация TLS (обход DPI)</label>
+                <p class="setting-desc">Разбивает TLS ClientHello на фрагменты через xray-core для сложных сетей.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setDpiFragment">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="panel settings-group">
+            <h2>Интерфейс и Windows</h2>
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setTheme">Тема оформления</label>
+                <p class="setting-desc">Светлая тема по умолчанию или спокойная темная тема.</p>
+              </div>
+              <select class="select-input select-md" id="setTheme">
+                <option value="light">Светлая</option>
+                <option value="dark">Темная</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setAutoStart">Запускать вместе с Windows</label>
+                <p class="setting-desc">Тихий запуск в системном трее при входе в систему.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setAutoStart">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setAutoConnect">Автоподключение при старте</label>
+                <p class="setting-desc">Автоматически подключаться к последнему выбранному серверу.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setAutoConnect">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setMinimizeTray">Сворачивать в трей при закрытии</label>
+                <p class="setting-desc">Окно закрывается в значок трея, туннель продолжает работать.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setMinimizeTray">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setAllowLan">Раздача VPN по локальной сети (Allow LAN)</label>
+                <p class="setting-desc" id="lanShareDesc">Разрешает подключение других устройств в Wi-Fi к прокси Skif.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setAllowLan">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setProxyGuard">System Proxy Guard</label>
+                <p class="setting-desc">Автоматически восстанавливает системный прокси Windows, если его сбросила другая программа.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setProxyGuard">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <span class="setting-title">Резервная копия настроек и подписок</span>
+                <p class="setting-desc">Экспорт или импорт всех подписок, правил и белого списка AdGuard в один JSON-файл.</p>
+              </div>
+              <div class="header-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnExportBackup">Экспорт</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnImportBackup">Импорт</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel settings-group">
+            <div class="panel-head">
+              <h2>Диагностика ядер и баз</h2>
+              <div class="header-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnUpdateFilters">Обновить фильтры и Geo-базы</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnRestartAdminSettings">Запустить от администратора</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnOpenCores">Папка ядер</button>
+              </div>
+            </div>
+            <div class="diag-list mono" id="diagnosticsList">Загрузка...</div>
+          </div>
+        </div>
+
+        <!-- DEDICATED RED !! NETWORK TEST TAB -->
+        <div class="settings-stack is-hidden" id="settingsNetTestTab">
+          <div class="panel settings-group net-test-danger-panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="net-test-danger-title">!! Тестирование сети (без прокси, по приложениям)</h2>
+                <p class="setting-desc">Реальная симуляция потери пакетов для выбранных <code>.exe</code> через WinTUN (без системного прокси Windows).</p>
+              </div>
+              <span class="tag mono net-test-status" id="packetLossStatusBadge">Выключено</span>
+            </div>
+
+            <div class="net-test-mode-banner" id="netTestModeBanner">
+              <span id="netTestModeText">Для работы полностью без прокси по выбранным приложениям включите режим TUN (нужны права администратора).</span>
+              <div class="header-actions">
+                <button type="button" class="btn btn-secondary btn-sm is-hidden" id="btnNetTestSwitchTun">Включить TUN</button>
+                <button type="button" class="btn btn-secondary btn-sm is-hidden" id="btnNetTestRestartAdmin">Запустить от администратора</button>
+              </div>
+            </div>
+
+            <div class="setting-row setting-row-stack">
+              <div class="net-test-head">
+                <div>
+                  <span class="setting-title">Выбранные приложения (.exe)</span>
+                  <p class="setting-desc">Только трафик указанных приложений проходит через модуль потери пакетов. Остальные программы работают обычно.</p>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnPickPacketLossApp">Выбрать процесс (.exe)</button>
+              </div>
+
+              <form class="whitelist-form" id="packetLossAppForm">
+                <label class="sr-only" for="packetLossAppInput">Имя приложения (.exe)</label>
+                <input type="text" class="text-input mono" id="packetLossAppInput" placeholder="например: MyApp.exe или curl.exe">
+                <button type="submit" class="btn btn-primary">Добавить</button>
+              </form>
+
+              <div class="chip-wrap" id="packetLossAppsList"></div>
+            </div>
+
+            <div class="setting-row setting-row-stack">
+              <div class="net-test-head">
+                <div>
+                  <label class="setting-title" for="setPacketLoss">Искусственная потеря пакетов (%)</label>
+                  <p class="setting-desc">Меняется на лету без перезапуска ядра. Сбрасывает соединения, добавляет задержки и разрывы потоков.</p>
+                </div>
+                <strong class="mono net-test-value" id="packetLossValueLabel">0%</strong>
+              </div>
+              <input type="range" class="range-input range-danger" id="setPacketLoss" min="0" max="100" step="1" value="0">
+              <div class="net-test-presets" role="group" aria-label="Быстрый выбор потери пакетов">
+                <button type="button" class="btn btn-secondary btn-sm" data-loss-preset="0">0%</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-loss-preset="5">5%</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-loss-preset="15">15%</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-loss-preset="30">30%</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-loss-preset="50">50%</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-loss-preset="100">100%</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <label class="setting-title" for="setPacketLossLatency">Дополнительная задержка (мс)</label>
+                <p class="setting-desc">Пауза в одну сторону (0–2000 мс). Для UDP потери и задержка применяются в обе стороны — на круг (RTT) задержка примерно удваивается.</p>
+              </div>
+              <input type="number" class="text-input input-sm mono" id="setPacketLossLatency" min="0" max="2000" step="10" value="0">
+            </div>
+
+            <div class="setting-row">
+              <div class="net-test-stats mono" id="packetLossStats">
+                TCP: 0 (сброс 0, пауз 0, обрывов 0) · UDP: 0 (сброс 0, задержка 0)
+              </div>
+              <div class="header-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnResetPacketLossStats">Сбросить счётчики</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnDisablePacketLoss">Отключить (0%)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: ADD SUBSCRIPTION OR CONFIG -->
+  <div class="modal-backdrop is-hidden" id="addModal" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="addModalTitle">Добавить подписку или сервер</h2>
+        <button type="button" class="icon-btn" data-close-modal="addModal" aria-label="Закрыть окно">✕</button>
+      </div>
+      <div class="modal-tabs">
+        <button type="button" class="seg-btn is-active" data-add-tab="sub">Подписка (URL)</button>
+        <button type="button" class="seg-btn" data-add-tab="raw">Ссылка / JSON / WireGuard</button>
+      </div>
+
+      <form id="addSubForm" class="modal-body">
+        <div class="form-field">
+          <label for="subUrlInput">Ссылка подписки</label>
+          <input type="url" class="text-input" id="subUrlInput" placeholder="https://example.com/sub/..." required>
+        </div>
+        <div class="form-field">
+          <label for="subNameInput">Название (необязательно)</label>
+          <input type="text" class="text-input" id="subNameInput" placeholder="Определится автоматически из заголовка">
+        </div>
+        <p class="form-error is-hidden" id="addSubError"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="addModal">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitSub">Загрузить подписку</button>
+        </div>
+      </form>
+
+      <form id="addRawForm" class="modal-body is-hidden">
+        <div class="form-field">
+          <label for="rawConfigInput">Строки vless://, vmess://, trojan://, ss://, hy2://, tuic://, wg:// или JSON</label>
+          <textarea class="textarea-input mono" id="rawConfigInput" rows="7" placeholder="Вставьте одну или несколько ссылок, Clash YAML, WireGuard .conf или сырой JSON..." required></textarea>
+        </div>
+        <p class="form-error is-hidden" id="addRawError"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="addModal">Отмена</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitRaw">Импортировать</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PROCESS PICKER -->
+  <div class="modal-backdrop is-hidden" id="processModal" role="dialog" aria-modal="true" aria-labelledby="procModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="procModalTitle">Выбрать запущенный процесс</h2>
+        <button type="button" class="icon-btn" data-close-modal="processModal" aria-label="Закрыть окно">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="sr-only" for="procSearchInput">Поиск процесса</label>
+        <input type="search" class="text-input" id="procSearchInput" placeholder="Поиск по имени .exe или заголовку окна...">
+        <div class="process-list" id="processList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div class="toast is-hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
