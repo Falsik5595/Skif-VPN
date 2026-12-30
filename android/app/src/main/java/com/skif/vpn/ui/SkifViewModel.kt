@@ -429,15 +429,35 @@ class SkifViewModel(application: Application) : AndroidViewModel(application) {
         reconnectIfActive()
     }
 
-    fun addCustomRule(type: String, value: String, action: String) {
+    fun addCustomRule(type: String, value: String, action: String, targetServerId: String? = null) {
         val clean = value.trim()
         if (clean.isEmpty()) return
-        val rule = RoutingRule(type = type, value = clean, action = action, enabled = true)
+        val rule = RoutingRule(
+            type = type,
+            value = clean,
+            action = action,
+            targetServerId = if (action == "server") targetServerId else null,
+            enabled = true
+        )
         app.store.update { s ->
             s.copy(routing = s.routing.copy(customRules = listOf(rule) + s.routing.customRules))
         }
         reconnectIfActive()
         toast("Правило добавлено")
+    }
+
+    fun updateCustomRuleTarget(id: String, action: String, targetServerId: String?) {
+        app.store.update { s ->
+            s.copy(routing = s.routing.copy(
+                customRules = s.routing.customRules.map {
+                    if (it.id == id) it.copy(
+                        action = action,
+                        targetServerId = if (action == "server") targetServerId else null
+                    ) else it
+                }
+            ))
+        }
+        reconnectIfActive()
     }
 
     fun toggleCustomRule(id: String) {
