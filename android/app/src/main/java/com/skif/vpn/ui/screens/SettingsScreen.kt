@@ -135,6 +135,21 @@ fun SettingsScreen(
                             onCheckedChange = { enabled -> onUpdateSettings({ it.copy(dpiBypassFragment = enabled) }, true) }
                         )
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text("Блокировка рекламы (AdGuard + Pinterest)", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.ink)
+                            Text("Блокирует рекламные и трекинг-домены внутри ядра без фонового расхода батареи.", fontSize = 12.sp, color = p.inkSecondary)
+                        }
+                        Switch(
+                            checked = s.blockAds,
+                            onCheckedChange = { enabled -> onUpdateSettings({ it.copy(blockAds = enabled) }, true) }
+                        )
+                    }
                 }
             }
         }
