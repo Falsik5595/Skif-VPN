@@ -7,6 +7,7 @@ public sealed class AppState
     public AppSettings Settings { get; set; } = new();
     public RoutingConfig Routing { get; set; } = new();
     public List<SubscriptionItem> Subscriptions { get; set; } = new();
+    public List<ServerFolder> Folders { get; set; } = new();
     public List<ServerNode> Servers { get; set; } = new();
 }
 
@@ -30,16 +31,12 @@ public sealed class AppSettings
     public bool AutoStartWindows { get; set; } = false;
     public bool AutoConnectOnLaunch { get; set; } = false;
     public bool MinimizeToTray { get; set; } = true;
+    public bool KillSwitch { get; set; } = false;
+    public bool BlockAds { get; set; } = false;
+    public bool AutoUpdateAdGuard { get; set; } = true;
+    public DateTimeOffset? AdGuardLastUpdated { get; set; }
+    public int TunMtu { get; set; } = 1400;
     public string? SelectedServerId { get; set; }
-    public string? LastServerName { get; set; }
-    public string? LastServerSubscriptionId { get; set; }
-    public string AdGuardMode { get; set; } = "standard"; // off | standard | family
-    public List<string> AdGuardWhitelist { get; set; } = new();
-    public bool AllowLan { get; set; } = false;
-    public bool SystemProxyGuard { get; set; } = true;
-    public int PacketLossPercent { get; set; } = 0; // 0..100 simulated packet/connection loss for network testing
-    public int PacketLossLatencyMs { get; set; } = 0; // 0..2000 extra latency for network testing
-    public List<string> PacketLossApps { get; set; } = new(); // Selected .exe process names for proxy-less TUN fault testing
 }
 
 public sealed class RoutingConfig
@@ -54,8 +51,8 @@ public sealed class RoutingRule
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
     public string Type { get; set; } = "domain_suffix"; // domain_suffix | domain_keyword | ip_cidr | process_name
     public string Value { get; set; } = string.Empty;
-    public string Action { get; set; } = "direct"; // direct | proxy | block
-    public string? TargetServerId { get; set; } // Optional: route Action="proxy" to a specific VPN server node
+    public string Action { get; set; } = "direct"; // direct | proxy | block | server
+    public string? TargetServerId { get; set; }
     public bool Enabled { get; set; } = true;
 }
 
@@ -75,6 +72,12 @@ public sealed class SubscriptionItem
     public string? LastError { get; set; }
 }
 
+public sealed class ServerFolder
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
+    public string Name { get; set; } = string.Empty;
+}
+
 public sealed class ServerNode
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
@@ -83,6 +86,7 @@ public sealed class ServerNode
     public string Address { get; set; } = string.Empty;
     public int Port { get; set; }
     public string? SubscriptionId { get; set; }
+    public string? FolderId { get; set; }
     public string PreferredCore { get; set; } = "sing-box"; // sing-box | xray
     public int? PingMs { get; set; } // null = untested, -1 = timeout/failed, >=0 = ms
     public DateTimeOffset? LastTestedAt { get; set; }
@@ -136,6 +140,7 @@ public sealed class ConnectionStatus
     public string? LastError { get; set; }
     public bool IsAdmin { get; set; }
     public bool FailoverActive { get; set; }
+    public bool KillSwitchActive { get; set; }
 }
 
 public sealed class TrafficSnapshot
@@ -185,46 +190,5 @@ public sealed class CoreDiagnostics
     public string XrayVersion { get; set; } = string.Empty;
     public bool WintunExists { get; set; }
     public bool RuleSetsExist { get; set; }
-    public bool AdGuardFilterExists { get; set; }
     public bool IsAdmin { get; set; }
-    public string LanIp { get; set; } = string.Empty;
-}
-
-public sealed class ServiceCheckItem
-{
-    public string Name { get; set; } = string.Empty;
-    public bool Ok { get; set; }
-    public int LatencyMs { get; set; }
-    public string Detail { get; set; } = string.Empty;
-}
-
-public sealed class NetworkCheckResult
-{
-    public string Ip { get; set; } = string.Empty;
-    public string Country { get; set; } = string.Empty;
-    public string CountryCode { get; set; } = string.Empty;
-    public string City { get; set; } = string.Empty;
-    public string Isp { get; set; } = string.Empty;
-    public bool ViaVpn { get; set; }
-    public List<ServiceCheckItem> Services { get; set; } = new();
-}
-
-public sealed class AdGuardStats
-{
-    public long BlockedCount { get; set; }
-    public List<string> RecentBlocked { get; set; } = new();
-}
-
-public sealed class PacketLossStats
-{
-    public bool Active { get; set; }
-    public int PacketLossPercent { get; set; }
-    public int AddedLatencyMs { get; set; }
-    public long TotalConnections { get; set; }
-    public long DroppedConnections { get; set; }
-    public long DelayedChunks { get; set; }
-    public long ResetStreams { get; set; }
-    public long TotalUdpPackets { get; set; }
-    public long DroppedUdpPackets { get; set; }
-    public long DelayedUdpPackets { get; set; }
 }
