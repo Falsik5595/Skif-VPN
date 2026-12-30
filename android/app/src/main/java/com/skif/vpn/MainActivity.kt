@@ -185,7 +185,8 @@ class MainActivity : ComponentActivity() {
                                 onAppSplitModeChanged = { viewModel.setAppSplitMode(it) },
                                 onOpenAppPicker = { viewModel.loadInstalledApps() },
                                 onToggleAppPackage = { viewModel.toggleAppPackage(it) },
-                                onAddRule = { t, v, a -> viewModel.addCustomRule(t, v, a) },
+                                onAddRule = { t, v, a, srvId -> viewModel.addCustomRule(t, v, a, srvId) },
+                                onUpdateRuleTarget = { id, a, srvId -> viewModel.updateCustomRuleTarget(id, a, srvId) },
                                 onToggleRule = { viewModel.toggleCustomRule(it) },
                                 onDeleteRule = { viewModel.deleteCustomRule(it) }
                             )
