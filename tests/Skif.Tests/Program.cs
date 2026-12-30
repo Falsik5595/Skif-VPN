@@ -79,12 +79,12 @@ Assert(
     ProtocolParser.IsPlaceholderAddress("127.0.0.1") &&
     ProtocolParser.IsPlaceholderAddress("::1") &&
     ProtocolParser.IsPlaceholderAddress("localhost") &&
-    !ProtocolParser.IsPlaceholderAddress("161.104.37.10") &&
+    !ProtocolParser.IsPlaceholderAddress("203.0.113.10") &&
     !ProtocolParser.IsPlaceholderAddress("example.com") &&
     !ProtocolParser.IsPlaceholderAddress(""),
     "Detect decoy placeholder addresses");
 
-var tunpassVless = "vless://11111111-2222-3333-4444-555555555555@161.104.37.10:52006?encryption=none&flow=xtls-rprx-vision&security=tls&sni=uff.buyclicks.click&fp=firefox&type=tcp&alpn=h2%2Chttp%2F1.1#TunPass%20Ultra";
+var tunpassVless = "vless://11111111-2222-3333-4444-555555555555@203.0.113.10:52006?encryption=none&flow=xtls-rprx-vision&security=tls&sni=tunpass.example.com&fp=firefox&type=tcp&alpn=h2%2Chttp%2F1.1#TunPass%20Ultra";
 var parsedTunpass = ProtocolParser.ParseInput(Convert.ToBase64String(Encoding.UTF8.GetBytes(tunpassVless)));
 Assert(
     parsedTunpass.Count == 1 &&
