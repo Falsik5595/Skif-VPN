@@ -536,7 +536,11 @@ object ProtocolParser {
                 Base64.decode(s, Base64.DEFAULT)
             } catch (_: Throwable) {
                 null
-            }) ?: java.util.Base64.getDecoder().decode(s)
+            }) ?: if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                java.util.Base64.getDecoder().decode(s)
+            } else {
+                return null
+            }
             String(bytes, Charsets.UTF_8)
         } catch (_: Throwable) {
             null
