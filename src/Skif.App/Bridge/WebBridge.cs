@@ -10,14 +10,9 @@ public sealed class WebBridge
     private readonly StateStore _store;
     private readonly SubscriptionService _subService;
     private readonly CoreManager _core;
-    private readonly DiagnosticsService _diag = new();
-    private readonly UpdateService _updater;
     private readonly Action<string, object?> _sendEvent;
     private readonly Action _onRestartAdminRequested;
-    private readonly Action _onApplyUpdateRequested;
     private readonly Action<string> _onThemeChanged;
-    private readonly Func<string, bool> _onExportBackupRequested;
-    private readonly Func<string?> _onImportBackupRequested;
 
     public WebBridge(
         StateStore store,
@@ -25,21 +20,14 @@ public sealed class WebBridge
         CoreManager core,
         Action<string, object?> sendEvent,
         Action onRestartAdminRequested,
-        Action onApplyUpdateRequested,
-        Action<string> onThemeChanged,
-        Func<string, bool> onExportBackupRequested,
-        Func<string?> onImportBackupRequested)
+        Action<string> onThemeChanged)
     {
         _store = store;
         _subService = subService;
         _core = core;
-        _updater = new UpdateService(store.RuntimeDirectory);
         _sendEvent = sendEvent;
         _onRestartAdminRequested = onRestartAdminRequested;
-        _onApplyUpdateRequested = onApplyUpdateRequested;
         _onThemeChanged = onThemeChanged;
-        _onExportBackupRequested = onExportBackupRequested;
-        _onImportBackupRequested = onImportBackupRequested;
 
         _core.StatusChanged += status => _sendEvent("status", status);
         _core.TrafficUpdated += snap => _sendEvent("traffic", snap);
@@ -70,13 +58,20 @@ public sealed class WebBridge
                 "refreshAllSubscriptions" => await RefreshAllSubscriptionsAsync(),
                 "deleteSubscription" => DeleteSubscription(GetString(payload, "id") ?? ""),
                 "deleteServer" => DeleteServer(GetString(payload, "id") ?? ""),
+                "createFolder" => CreateFolder(GetString(payload, "name") ?? ""),
+                "renameFolder" => RenameFolder(GetString(payload, "id") ?? "", GetString(payload, "name") ?? ""),
+                "deleteFolder" => DeleteFolder(GetString(payload, "id") ?? ""),
+                "moveServerToFolder" => MoveServerToFolder(GetString(payload, "serverId") ?? "", GetString(payload, "folderId")),
                 "testAllServers" => await TestAllServersAsync(),
                 "testServer" => await TestSingleServerAsync(GetString(payload, "id") ?? ""),
                 "updateRouting" => await UpdateRoutingAsync(payload),
                 "addRoutingRule" => await AddRoutingRuleAsync(payload),
-                "applyRoutingPreset" => await ApplyRoutingPresetAsync(GetString(payload, "preset") ?? "", GetString(payload, "targetServerId")),
+                "updateRoutingRule" => await UpdateRoutingRuleAsync(payload),
                 "toggleRoutingRule" => await ToggleRoutingRuleAsync(GetString(payload, "id") ?? ""),
                 "deleteRoutingRule" => await DeleteRoutingRuleAsync(GetString(payload, "id") ?? ""),
+                "testRoute" => TestRoute(GetString(payload, "input") ?? ""),
+                "getAdGuardStatus" => AdGuardRuleSetService.GetStatus(_store.CoresDirectory, _store.State.Settings),
+                "updateAdGuard" => await UpdateAdGuardAsync(),
                 "getRunningProcesses" => WindowsIntegrationService.GetRunningProcesses(),
                 "getConnections" => await _core.GetActiveConnectionsAsync(),
                 "closeConnection" => await CloseConnectionAsync(GetString(payload, "id") ?? ""),
@@ -84,21 +79,9 @@ public sealed class WebBridge
                 "clearLogs" => ClearLogs(),
                 "updateSettings" => await UpdateSettingsAsync(payload),
                 "restartAsAdmin" => TriggerRestartAsAdmin(),
-                "checkUpdate" => await _updater.CheckForUpdateAsync(),
-                "applyUpdate" => await TriggerApplyUpdateAsync(),
                 "getDiagnostics" => await _core.GetDiagnosticsAsync(),
+                "checkIp" => await CheckIpAndServicesAsync(),
                 "openCoresFolder" => OpenCoresFolder(),
-                "runNetworkCheck" => await _diag.RunNetworkAndServiceCheckAsync(_core.Status.State == "connected", _core.ActiveHttpPort),
-                "getAdGuardStats" => _core.GetAdGuardStats(),
-                "getPacketLossStats" => _core.GetPacketLossStats(),
-                "resetPacketLossStats" => ResetPacketLossStats(),
-                "addPacketLossApp" => await AddPacketLossAppAsync(GetString(payload, "app") ?? ""),
-                "removePacketLossApp" => await RemovePacketLossAppAsync(GetString(payload, "app") ?? ""),
-                "addAdGuardWhitelist" => await AddAdGuardWhitelistAsync(GetString(payload, "domain") ?? ""),
-                "removeAdGuardWhitelist" => await RemoveAdGuardWhitelistAsync(GetString(payload, "domain") ?? ""),
-                "updateFilters" => await UpdateFiltersAsync(),
-                "exportBackup" => ExportBackup(),
-                "importBackup" => ImportBackup(),
                 _ => throw new InvalidOperationException($"Неизвестное действие: {action}")
             };
 
@@ -118,7 +101,8 @@ public sealed class WebBridge
             state = _store.State,
             status = _core.Status,
             logs = _core.GetLogs(),
-            diagnostics = diag
+            diagnostics = diag,
+            adGuard = AdGuardRuleSetService.GetStatus(_store.CoresDirectory, _store.State.Settings)
         };
     }
 
@@ -127,17 +111,18 @@ public sealed class WebBridge
         if (string.IsNullOrWhiteSpace(serverId))
             throw new ArgumentException("Не указан сервер.");
 
-        var node = _store.State.Servers.FirstOrDefault(s => s.Id == serverId);
-        if (node == null) throw new ArgumentException("Сервер не найден.");
+        var exists = _store.State.Servers.Any(s => s.Id == serverId);
+        if (!exists) throw new ArgumentException("Сервер не найден.");
 
-        _store.SetSelectedServer(node, save: true);
+        _store.State.Settings.SelectedServerId = serverId;
+        _store.Save();
 
         if (_core.Status.State == "connected")
         {
-            await _core.ConnectAsync(node.Id);
+            await _core.ConnectAsync(serverId);
         }
 
-        return new { selectedServerId = node.Id, status = _core.Status, settings = _store.State.Settings };
+        return new { selectedServerId = serverId, status = _core.Status };
     }
 
     private async Task<object> SelectFastestAsync()
@@ -159,7 +144,8 @@ public sealed class WebBridge
         if (fastest == null)
             throw new InvalidOperationException("Не удалось найти рабочий сервер с откликом. Проверьте сеть или обновите подписку.");
 
-        _store.SetSelectedServer(fastest, save: true);
+        _store.State.Settings.SelectedServerId = fastest.Id;
+        _store.Save();
 
         if (_core.Status.State == "connected")
             await _core.ConnectAsync(fastest.Id);
@@ -187,7 +173,7 @@ public sealed class WebBridge
 
         _store.State.Servers.AddRange(parsed);
         if (string.IsNullOrWhiteSpace(_store.State.Settings.SelectedServerId))
-            _store.SetSelectedServer(parsed[0], save: false);
+            _store.State.Settings.SelectedServerId = parsed[0].Id;
 
         _store.Save();
         return new
@@ -229,7 +215,7 @@ public sealed class WebBridge
         _store.State.Subscriptions.Add(sub);
         _store.State.Servers.AddRange(res.Nodes);
         if (string.IsNullOrWhiteSpace(_store.State.Settings.SelectedServerId))
-            _store.SetSelectedServer(res.Nodes[0], save: false);
+            _store.State.Settings.SelectedServerId = res.Nodes[0].Id;
 
         _store.Save();
         return new
@@ -253,16 +239,24 @@ public sealed class WebBridge
                 throw new InvalidOperationException("Подписка вернула пустой список серверов.");
 
             var prevSelected = _store.State.Servers.FirstOrDefault(s => s.Id == _store.State.Settings.SelectedServerId);
-            if (prevSelected != null)
-            {
-                _store.State.Settings.LastServerName = prevSelected.Name;
-                _store.State.Settings.LastServerSubscriptionId = prevSelected.SubscriptionId;
-            }
+            var folderByName = _store.State.Servers
+                .Where(s => s.SubscriptionId == sub.Id && !string.IsNullOrWhiteSpace(s.FolderId))
+                .GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().FolderId, StringComparer.OrdinalIgnoreCase);
+
             _store.State.Servers.RemoveAll(s => s.SubscriptionId == sub.Id);
+            foreach (var n in res.Nodes)
+            {
+                if (folderByName.TryGetValue(n.Name, out var savedFolderId))
+                    n.FolderId = savedFolderId;
+            }
             _store.State.Servers.AddRange(res.Nodes);
 
-            // Restore by ID -> LastServerName+SubscriptionId -> LastServerName; only fall back to [0] if deleted everywhere
-            _store.ResolveSelectedServer(persistIfChanged: false);
+            if (prevSelected != null && prevSelected.SubscriptionId == sub.Id)
+            {
+                var match = res.Nodes.FirstOrDefault(n => n.Name == prevSelected.Name) ?? res.Nodes[0];
+                _store.State.Settings.SelectedServerId = match.Id;
+            }
 
             if (!string.IsNullOrWhiteSpace(res.Title))
                 sub.Name = res.Title;
@@ -318,10 +312,8 @@ public sealed class WebBridge
     {
         _store.State.Subscriptions.RemoveAll(s => s.Id == subId);
         _store.State.Servers.RemoveAll(s => s.SubscriptionId == subId);
-        if (_store.State.Servers.Count == 0)
-            _store.SetSelectedServer(null, save: false);
-        else
-            _store.ResolveSelectedServer(persistIfChanged: false);
+        if (!_store.State.Servers.Any(s => s.Id == _store.State.Settings.SelectedServerId))
+            _store.State.Settings.SelectedServerId = _store.State.Servers.FirstOrDefault()?.Id;
         _store.Save();
         return new
         {
@@ -334,16 +326,64 @@ public sealed class WebBridge
     private object DeleteServer(string serverId)
     {
         _store.State.Servers.RemoveAll(s => s.Id == serverId);
-        if (_store.State.Servers.Count == 0)
-            _store.SetSelectedServer(null, save: false);
-        else
-            _store.ResolveSelectedServer(persistIfChanged: false);
+        if (_store.State.Settings.SelectedServerId == serverId)
+            _store.State.Settings.SelectedServerId = _store.State.Servers.FirstOrDefault()?.Id;
         _store.Save();
         return new
         {
             servers = _store.State.Servers,
             selectedServerId = _store.State.Settings.SelectedServerId
         };
+    }
+
+    private object CreateFolder(string name)
+    {
+        name = name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Введите название папки.");
+        if (name.Length > 40)
+            name = name[..40];
+
+        var folder = new ServerFolder { Name = name };
+        _store.State.Folders.Add(folder);
+        _store.Save();
+        return new { folder, folders = _store.State.Folders };
+    }
+
+    private object RenameFolder(string folderId, string name)
+    {
+        name = name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Введите название папки.");
+        if (name.Length > 40)
+            name = name[..40];
+
+        var folder = _store.State.Folders.FirstOrDefault(f => f.Id == folderId)
+                     ?? throw new ArgumentException("Папка не найдена.");
+        folder.Name = name;
+        _store.Save();
+        return new { folder, folders = _store.State.Folders };
+    }
+
+    private object DeleteFolder(string folderId)
+    {
+        _store.State.Folders.RemoveAll(f => f.Id == folderId);
+        foreach (var s in _store.State.Servers.Where(s => s.FolderId == folderId))
+            s.FolderId = null;
+        _store.Save();
+        return new { folders = _store.State.Folders, servers = _store.State.Servers };
+    }
+
+    private object MoveServerToFolder(string serverId, string? folderId)
+    {
+        var node = _store.State.Servers.FirstOrDefault(s => s.Id == serverId)
+                   ?? throw new ArgumentException("Сервер не найден.");
+        if (!string.IsNullOrWhiteSpace(folderId) && !_store.State.Folders.Any(f => f.Id == folderId))
+            throw new ArgumentException("Выбранная папка не найдена.");
+
+        node.FolderId = string.IsNullOrWhiteSpace(folderId) ? null : folderId;
+        _store.Save();
+        return new { servers = _store.State.Servers };
     }
 
     private async Task<object> TestAllServersAsync()
@@ -387,15 +427,15 @@ public sealed class WebBridge
         if (string.IsNullOrWhiteSpace(value))
             throw new ArgumentException("Укажите домен, IP/CIDR или имя процесса .exe.");
 
-        if (action != "proxy" || string.IsNullOrWhiteSpace(targetServerId))
-            targetServerId = null;
+        if (action == "server" && (string.IsNullOrWhiteSpace(targetServerId) || !_store.State.Servers.Any(s => s.Id == targetServerId)))
+            throw new ArgumentException("Выберите существующий сервер для этого правила.");
 
         var rule = new RoutingRule
         {
             Type = type,
             Value = value,
             Action = action,
-            TargetServerId = targetServerId,
+            TargetServerId = action == "server" ? targetServerId : null,
             Enabled = true
         };
         _store.State.Routing.CustomRules.Insert(0, rule);
@@ -407,59 +447,25 @@ public sealed class WebBridge
         return new { routing = _store.State.Routing };
     }
 
-    private async Task<object> ApplyRoutingPresetAsync(string preset, string? targetServerId)
+    private async Task<object> UpdateRoutingRuleAsync(JsonElement payload)
     {
-        var normalizedTarget = string.IsNullOrWhiteSpace(targetServerId) ? null : targetServerId.Trim();
-        if (normalizedTarget != null && !_store.State.Servers.Any(s => s.Id == normalizedTarget))
-            normalizedTarget = null;
+        var ruleId = GetString(payload, "id") ?? "";
+        var rule = _store.State.Routing.CustomRules.FirstOrDefault(r => r.Id == ruleId)
+                   ?? throw new ArgumentException("Правило не найдено.");
 
-        var entries = preset switch
+        if (TryGetString(payload, "action", out var action) && action is "direct" or "proxy" or "block" or "server")
         {
-            "gemini_ai" => new (string Type, string Value)[]
+            rule.Action = action;
+            if (action == "server")
             {
-                ("domain_suffix", "gemini.google.com"),
-                ("domain_suffix", "aistudio.google.com"),
-                ("domain_suffix", "generativelanguage.googleapis.com"),
-                ("domain_suffix", "bard.google.com"),
-                ("domain_suffix", "ai.google.dev"),
-                ("domain_suffix", "notebooklm.google.com"),
-                ("domain_suffix", "makersuite.google.com")
-            },
-            "titanfall2_ea" => new (string Type, string Value)[]
-            {
-                ("process_name", "Titanfall2.exe"),
-                ("process_name", "NorthstarLauncher.exe"),
-                ("process_name", "EADesktop.exe")
-            },
-            _ => throw new ArgumentException($"Неизвестный пресет: {preset}")
-        };
-
-        int added = 0;
-        int updated = 0;
-        foreach (var (type, value) in entries)
-        {
-            var existing = _store.State.Routing.CustomRules.FirstOrDefault(r =>
-                string.Equals(r.Type, type, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(r.Value?.Trim(), value, StringComparison.OrdinalIgnoreCase));
-
-            if (existing != null)
-            {
-                existing.Action = "proxy";
-                existing.TargetServerId = normalizedTarget;
-                existing.Enabled = true;
-                updated++;
+                var targetServerId = GetString(payload, "targetServerId");
+                if (string.IsNullOrWhiteSpace(targetServerId) || !_store.State.Servers.Any(s => s.Id == targetServerId))
+                    throw new ArgumentException("Выберите существующий сервер.");
+                rule.TargetServerId = targetServerId;
             }
             else
             {
-                _store.State.Routing.CustomRules.Insert(0, new RoutingRule
-                {
-                    Type = type,
-                    Value = value,
-                    Action = "proxy",
-                    TargetServerId = normalizedTarget,
-                    Enabled = true
-                });
-                added++;
+                rule.TargetServerId = null;
             }
         }
 
@@ -467,7 +473,31 @@ public sealed class WebBridge
         if (_core.Status.State == "connected")
             await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
 
-        return new { routing = _store.State.Routing, added, updated };
+        return new { routing = _store.State.Routing };
+    }
+
+    private object TestRoute(string input)
+    {
+        return RouteTester.Test(
+            input,
+            _store.State.Routing,
+            _store.State.Servers,
+            _store.State.Settings.BlockAds,
+            _store.State.Settings.SelectedServerId);
+    }
+
+    private async Task<object> UpdateAdGuardAsync()
+    {
+        int? proxyPort = _core.Status.State == "connected" && _core.ActiveHttpPort > 0 ? _core.ActiveHttpPort : null;
+        var result = await AdGuardRuleSetService.UpdateAsync(_store.CoresDirectory, _store.State.Settings, proxyPort);
+        _store.Save();
+        if (result.Updated && _core.Status.State == "connected" && _store.State.Settings.BlockAds)
+            await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
+        return new
+        {
+            result,
+            status = AdGuardRuleSetService.GetStatus(_store.CoresDirectory, _store.State.Settings)
+        };
     }
 
     private async Task<object> ToggleRoutingRuleAsync(string ruleId)
@@ -511,7 +541,8 @@ public sealed class WebBridge
         var s = _store.State.Settings;
         bool needsReconnect = false;
 
-        if (TryGetString(payload, "theme", out var theme) && theme is "light" or "dark")
+        if (TryGetString(payload, "theme", out var theme) &&
+            theme is "light" or "dark" or "everforest" or "emerald" or "graphite" or "kanagawa")
         {
             s.Theme = theme;
             _onThemeChanged(theme);
@@ -571,6 +602,31 @@ public sealed class WebBridge
             needsReconnect = true;
         }
 
+        if (TryGetBool(payload, "killSwitch", out var ks))
+        {
+            s.KillSwitch = ks;
+        }
+
+        if (TryGetBool(payload, "blockAds", out var ba) && ba != s.BlockAds)
+        {
+            s.BlockAds = ba;
+            if (ba && AdGuardRuleSetService.NeedsWeeklyUpdate(_store.CoresDirectory, s))
+            {
+                _ = Task.Run(async () =>
+                {
+                    int? port = _core.Status.State == "connected" && _core.ActiveHttpPort > 0 ? _core.ActiveHttpPort : null;
+                    await AdGuardRuleSetService.UpdateAsync(_store.CoresDirectory, s, port);
+                    _store.Save();
+                });
+            }
+            needsReconnect = true;
+        }
+
+        if (TryGetBool(payload, "autoUpdateAdGuard", out var auag))
+        {
+            s.AutoUpdateAdGuard = auag;
+        }
+
         if (TryGetInt(payload, "failoverIntervalSec", out var fi) && fi is >= 30 and <= 3600 && fi != s.FailoverIntervalSec)
         {
             s.FailoverIntervalSec = fi;
@@ -601,48 +657,10 @@ public sealed class WebBridge
         if (TryGetBool(payload, "minimizeToTray", out var minTray))
             s.MinimizeToTray = minTray;
 
-        if (TryGetString(payload, "adGuardMode", out var agm) && agm is "off" or "standard" or "family" && agm != s.AdGuardMode)
+        if (TryGetInt(payload, "tunMtu", out var mtu) && mtu is >= 1280 and <= 1500 && mtu != s.TunMtu)
         {
-            s.AdGuardMode = agm;
+            s.TunMtu = mtu;
             needsReconnect = true;
-        }
-
-        if (TryGetBool(payload, "allowLan", out var alan) && alan != s.AllowLan)
-        {
-            s.AllowLan = alan;
-            needsReconnect = true;
-        }
-
-        if (TryGetBool(payload, "systemProxyGuard", out var spg) && spg != s.SystemProxyGuard)
-        {
-            s.SystemProxyGuard = spg;
-            needsReconnect = true;
-        }
-
-        bool packetLossChanged = false;
-        if (TryGetInt(payload, "packetLossPercent", out var plp))
-        {
-            plp = Math.Clamp(plp, 0, 100);
-            if (plp != s.PacketLossPercent)
-            {
-                s.PacketLossPercent = plp;
-                packetLossChanged = true;
-            }
-        }
-
-        if (TryGetInt(payload, "packetLossLatencyMs", out var pll))
-        {
-            pll = Math.Clamp(pll, 0, 2000);
-            if (pll != s.PacketLossLatencyMs)
-            {
-                s.PacketLossLatencyMs = pll;
-                packetLossChanged = true;
-            }
-        }
-
-        if (packetLossChanged)
-        {
-            _core.ApplyPacketLossConfig(s.PacketLossPercent, s.PacketLossLatencyMs);
         }
 
         _store.Save();
@@ -652,7 +670,7 @@ public sealed class WebBridge
             await _core.ConnectAsync(s.SelectedServerId);
         }
 
-        return new { settings = s, status = _core.Status, packetLossStats = _core.GetPacketLossStats() };
+        return new { settings = s, status = _core.Status };
     }
 
     private object TriggerRestartAsAdmin()
@@ -661,50 +679,82 @@ public sealed class WebBridge
         return new { restarting = true };
     }
 
-    private async Task<object> TriggerApplyUpdateAsync()
+    private async Task<object> CheckIpAndServicesAsync()
     {
-        var check = await _updater.CheckForUpdateAsync();
-        if (!check.Available)
-            throw new InvalidOperationException(check.Message);
-
-        _onApplyUpdateRequested();
-        return new { updating = true, source = check.Source };
-    }
-
-    private object ResetPacketLossStats()
-    {
-        _core.ResetPacketLossStats();
-        return _core.GetPacketLossStats();
-    }
-
-    private async Task<object> AddPacketLossAppAsync(string app)
-    {
-        var clean = app.Trim();
-        if (string.IsNullOrWhiteSpace(clean))
-            throw new ArgumentException("Укажите имя приложения (.exe).");
-        if (!clean.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            clean += ".exe";
-
-        if (!_store.State.Settings.PacketLossApps.Contains(clean, StringComparer.OrdinalIgnoreCase))
+        HttpMessageHandler handler;
+        if (_core.Status.State == "connected" && _core.ActiveHttpPort > 0)
         {
-            _store.State.Settings.PacketLossApps.Add(clean);
-            _store.Save();
-            if (_core.Status.State == "connected" && _store.State.Settings.NetworkMode == "tun")
-                await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
+            handler = new HttpClientHandler
+            {
+                Proxy = new System.Net.WebProxy($"http://127.0.0.1:{_core.ActiveHttpPort}"),
+                UseProxy = true,
+                AllowAutoRedirect = true
+            };
+        }
+        else
+        {
+            handler = new HttpClientHandler { AllowAutoRedirect = true };
         }
 
-        return new { settings = _store.State.Settings, status = _core.Status, packetLossStats = _core.GetPacketLossStats() };
-    }
+        using var _ = handler;
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
 
-    private async Task<object> RemovePacketLossAppAsync(string app)
-    {
-        var clean = app.Trim();
-        _store.State.Settings.PacketLossApps.RemoveAll(a => string.Equals(a, clean, StringComparison.OrdinalIgnoreCase));
-        _store.Save();
-        if (_core.Status.State == "connected" && _store.State.Settings.NetworkMode == "tun")
-            await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
+        string ip = "—", country = "", countryCode = "", city = "", isp = "";
+        string ipError = "";
+        try
+        {
+            var raw = await client.GetStringAsync("http://ip-api.com/json/?fields=status,country,countryCode,city,isp,query");
+            using var doc = JsonDocument.Parse(raw);
+            var r = doc.RootElement;
+            if (r.TryGetProperty("query", out var q)) ip = q.GetString() ?? "—";
+            if (r.TryGetProperty("country", out var c)) country = c.GetString() ?? "";
+            if (r.TryGetProperty("countryCode", out var cc)) countryCode = cc.GetString() ?? "";
+            if (r.TryGetProperty("city", out var ct)) city = ct.GetString() ?? "";
+            if (r.TryGetProperty("isp", out var i)) isp = i.GetString() ?? "";
+        }
+        catch (Exception ex)
+        {
+            ipError = ex.InnerException?.Message ?? ex.Message;
+        }
 
-        return new { settings = _store.State.Settings, status = _core.Status, packetLossStats = _core.GetPacketLossStats() };
+        async Task<(bool Ok, long Ms)> ProbeAsync(string url)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+                sw.Stop();
+                return ((int)resp.StatusCode is >= 200 and < 400, sw.ElapsedMilliseconds);
+            }
+            catch
+            {
+                return (false, 0);
+            }
+        }
+
+        var ytTask = ProbeAsync("https://www.youtube.com/generate_204");
+        var ggTask = ProbeAsync("https://www.google.com/generate_204");
+        var tgTask = ProbeAsync("https://telegram.org/");
+        var dcTask = ProbeAsync("https://discord.com/api/v9/experiments");
+        var gmTask = ProbeAsync("https://gemini.google.com/");
+        await Task.WhenAll(ytTask, ggTask, tgTask, dcTask, gmTask);
+
+        return new
+        {
+            ip,
+            country,
+            countryCode,
+            city,
+            isp,
+            ipError,
+            viaVpn = _core.Status.State == "connected",
+            youtube = new { ok = ytTask.Result.Ok, ms = ytTask.Result.Ms },
+            google = new { ok = ggTask.Result.Ok, ms = ggTask.Result.Ms },
+            telegram = new { ok = tgTask.Result.Ok, ms = tgTask.Result.Ms },
+            discord = new { ok = dcTask.Result.Ok, ms = dcTask.Result.Ms },
+            gemini = new { ok = gmTask.Result.Ok, ms = gmTask.Result.Ms }
+        };
     }
 
     private object OpenCoresFolder()
@@ -716,58 +766,6 @@ public sealed class WebBridge
             UseShellExecute = true
         });
         return new { opened = true };
-    }
-
-    private async Task<object> AddAdGuardWhitelistAsync(string domain)
-    {
-        var clean = domain.Trim().TrimStart('.').ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(clean))
-            throw new ArgumentException("Укажите домен для белого списка.");
-
-        if (!_store.State.Settings.AdGuardWhitelist.Contains(clean, StringComparer.OrdinalIgnoreCase))
-        {
-            _store.State.Settings.AdGuardWhitelist.Insert(0, clean);
-            _store.Save();
-            if (_core.Status.State == "connected")
-                await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
-        }
-
-        return new { settings = _store.State.Settings };
-    }
-
-    private async Task<object> RemoveAdGuardWhitelistAsync(string domain)
-    {
-        _store.State.Settings.AdGuardWhitelist.RemoveAll(d => string.Equals(d, domain, StringComparison.OrdinalIgnoreCase));
-        _store.Save();
-        if (_core.Status.State == "connected")
-            await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
-        return new { settings = _store.State.Settings };
-    }
-
-    private async Task<object> UpdateFiltersAsync()
-    {
-        var msg = await _diag.UpdateGeoAndAdGuardFiltersAsync(_store.CoresDirectory);
-        var diag = await _core.GetDiagnosticsAsync();
-        if (_core.Status.State == "connected")
-            await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
-        return new { message = msg, diagnostics = diag };
-    }
-
-    private object ExportBackup()
-    {
-        var json = _store.ExportBackupJson();
-        var saved = _onExportBackupRequested(json);
-        return new { saved };
-    }
-
-    private object ImportBackup()
-    {
-        var json = _onImportBackupRequested();
-        if (string.IsNullOrWhiteSpace(json))
-            return new { imported = false };
-
-        _store.ImportBackupJson(json);
-        return new { imported = true, state = _store.State };
     }
 
     private static string? GetString(JsonElement el, string prop)
