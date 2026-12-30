@@ -311,7 +311,13 @@ public sealed class WebBridge
     private object DeleteSubscription(string subId)
     {
         _store.State.Subscriptions.RemoveAll(s => s.Id == subId);
+        var removedIds = _store.State.Servers.Where(s => s.SubscriptionId == subId).Select(s => s.Id).ToHashSet();
         _store.State.Servers.RemoveAll(s => s.SubscriptionId == subId);
+        foreach (var rule in _store.State.Routing.CustomRules.Where(r => r.Action == "server" && r.TargetServerId != null && removedIds.Contains(r.TargetServerId)))
+        {
+            rule.Action = "proxy";
+            rule.TargetServerId = null;
+        }
         if (!_store.State.Servers.Any(s => s.Id == _store.State.Settings.SelectedServerId))
             _store.State.Settings.SelectedServerId = _store.State.Servers.FirstOrDefault()?.Id;
         _store.Save();
@@ -326,6 +332,11 @@ public sealed class WebBridge
     private object DeleteServer(string serverId)
     {
         _store.State.Servers.RemoveAll(s => s.Id == serverId);
+        foreach (var rule in _store.State.Routing.CustomRules.Where(r => r.Action == "server" && r.TargetServerId == serverId))
+        {
+            rule.Action = "proxy";
+            rule.TargetServerId = null;
+        }
         if (_store.State.Settings.SelectedServerId == serverId)
             _store.State.Settings.SelectedServerId = _store.State.Servers.FirstOrDefault()?.Id;
         _store.Save();
