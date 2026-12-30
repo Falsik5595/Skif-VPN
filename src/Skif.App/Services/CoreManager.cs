@@ -20,64 +20,13 @@ public sealed class CoreManager : IDisposable
     private const int MaxLogs = 500;
 
     private Process? _coreProcess;
-    private Process? _xrayBridgeProcess;
-    private PacketLossProxy? _faultProxy;
     private CancellationTokenSource? _telemetryCts;
     private long _sessionUpBytes;
     private long _sessionDownBytes;
     private int _activeClashApiPort = 19090;
     private int _activeHttpPort = 10809;
-    private long _adGuardBlockedCount;
-    private readonly ConcurrentQueue<string> _recentBlockedDomains = new();
 
     public int ActiveHttpPort => _activeHttpPort;
-
-    public AdGuardStats GetAdGuardStats() => new()
-    {
-        BlockedCount = Interlocked.Read(ref _adGuardBlockedCount),
-        RecentBlocked = _recentBlockedDomains.Reverse().Distinct(StringComparer.OrdinalIgnoreCase).Take(40).ToList()
-    };
-
-    public void ResetAdGuardStats()
-    {
-        Interlocked.Exchange(ref _adGuardBlockedCount, 0);
-        while (_recentBlockedDomains.TryDequeue(out _)) { }
-    }
-
-    public PacketLossStats GetPacketLossStats()
-    {
-        if (_faultProxy != null)
-            return _faultProxy.GetStats();
-
-        var s = _store.State.Settings;
-        return new PacketLossStats
-        {
-            Active = false,
-            PacketLossPercent = Math.Clamp(s.PacketLossPercent, 0, 100),
-            AddedLatencyMs = Math.Clamp(s.PacketLossLatencyMs, 0, 2000)
-        };
-    }
-
-    public void ResetPacketLossStats()
-    {
-        _faultProxy?.ResetStats();
-    }
-
-    public void ApplyPacketLossConfig(int lossPercent, int latencyMs)
-    {
-        lossPercent = Math.Clamp(lossPercent, 0, 100);
-        latencyMs = Math.Clamp(latencyMs, 0, 2000);
-        _faultProxy?.UpdateConfig(lossPercent, latencyMs);
-
-        if (Status.State == "connected")
-        {
-            if (lossPercent > 0 || latencyMs > 0)
-                AddLog("warn", "net-test", $"Обновлена симуляция сети: потеря пакетов {lossPercent}%, доп. задержка {latencyMs} мс.");
-            else
-                AddLog("info", "net-test", "Симуляция потери пакетов отключена (0%, 0 мс).");
-        }
-    }
-
     public ConnectionStatus Status { get; private set; } = new();
 
     public event Action<ConnectionStatus>? StatusChanged;
@@ -131,16 +80,14 @@ public sealed class CoreManager : IDisposable
             var routing = _store.State.Routing;
             var isAdmin = WindowsIntegrationService.IsAdministrator();
 
-            var node = _store.ResolveSelectedServer(serverId);
+            var targetId = serverId ?? settings.SelectedServerId;
+            var node = _store.State.Servers.FirstOrDefault(s => s.Id == targetId)
+                       ?? _store.State.Servers.FirstOrDefault();
 
             if (node == null)
             {
                 return SetError("Нет доступных серверов. Добавьте подписку или вставьте ссылку на сервер.");
             }
-
-            // Persist the selected/connected server immediately (ID + Name + SubscriptionId)
-            // even before starting the core, so restarts always remember the user's choice.
-            _store.SetSelectedServer(node, save: true);
 
             if (settings.NetworkMode == "tun" && !isAdmin)
             {
@@ -156,20 +103,13 @@ public sealed class CoreManager : IDisposable
                 return SetError($"Не найден файл ядра: {exePath}");
             }
 
-            if (core == "sing-box")
+            if (settings.NetworkMode == "tun" && core == "xray")
             {
-                AddLog("info", "skif", $"Запуск sing-box для «{node.Name}» ({node.Protocol.ToUpperInvariant()}), режим: {settings.NetworkMode}, AdGuard: {settings.AdGuardMode}");
-            }
-            else if (settings.NetworkMode == "tun")
-            {
-                AddLog("info", "skif", $"Запуск связки sing-box TUN -> xray для «{node.Name}» ({node.Protocol.ToUpperInvariant()}), AdGuard: {settings.AdGuardMode}");
-            }
-            else
-            {
-                AddLog("info", "skif", $"Запуск xray для «{node.Name}» ({node.Protocol.ToUpperInvariant()}), режим: proxy, AdGuard: {settings.AdGuardMode}");
+                AddLog("warn", "skif", "Ядро Xray не поддерживает встроенный WinTUN напрямую; используется системный прокси.");
             }
 
-            // SelectedServerId + LastServerName + LastServerSubscriptionId already saved above
+            settings.SelectedServerId = node.Id;
+            _store.Save();
 
             Status = new ConnectionStatus
             {
@@ -191,24 +131,8 @@ public sealed class CoreManager : IDisposable
             int effectiveSocksPort = ResolveAvailablePort(settings.SocksPort, usedPorts);
             usedPorts.Add(effectiveSocksPort);
             int effectiveClashPort = ResolveAvailablePort(settings.ClashApiPort, usedPorts);
-            usedPorts.Add(effectiveClashPort);
             _activeClashApiPort = effectiveClashPort;
             _activeHttpPort = effectiveHttpPort;
-
-            // Core binds to internal loopback backend ports while PacketLossProxy owns the user-facing ports.
-            // This lets the team toggle/adjust packet loss live (0-100%) without restarting sing-box/xray.
-            int backendHttpPort = ResolveAvailablePort(effectiveHttpPort + 100, usedPorts);
-            usedPorts.Add(backendHttpPort);
-            int backendSocksPort = ResolveAvailablePort(effectiveSocksPort + 100, usedPorts);
-            usedPorts.Add(backendSocksPort);
-            int faultTestSocksPort = ResolveAvailablePort(backendSocksPort + 20, usedPorts);
-            usedPorts.Add(faultTestSocksPort);
-
-            bool useTunBridge = settings.NetworkMode == "tun" && core == "xray" && File.Exists(Path.Combine(_store.CoresDirectory, "sing-box.exe"));
-            int bridgeXraySocksPort = useTunBridge ? ResolveAvailablePort(backendSocksPort + 10, usedPorts) : backendSocksPort;
-            if (useTunBridge) usedPorts.Add(bridgeXraySocksPort);
-
-            bool usePerAppTunFault = settings.NetworkMode == "tun" && settings.PacketLossApps.Any(a => !string.IsNullOrWhiteSpace(a));
 
             if (effectiveHttpPort != settings.HttpPort || effectiveSocksPort != settings.SocksPort || effectiveClashPort != settings.ClashApiPort)
             {
@@ -220,8 +144,8 @@ public sealed class CoreManager : IDisposable
                 Theme = settings.Theme,
                 NetworkMode = settings.NetworkMode,
                 CorePreference = settings.CorePreference,
-                SocksPort = backendSocksPort,
-                HttpPort = backendHttpPort,
+                SocksPort = effectiveSocksPort,
+                HttpPort = effectiveHttpPort,
                 ClashApiPort = effectiveClashPort,
                 RemoteDns = settings.RemoteDns,
                 DirectDns = settings.DirectDns,
@@ -235,79 +159,32 @@ public sealed class CoreManager : IDisposable
                 AutoStartWindows = settings.AutoStartWindows,
                 AutoConnectOnLaunch = settings.AutoConnectOnLaunch,
                 MinimizeToTray = settings.MinimizeToTray,
-                SelectedServerId = node.Id,
-                AdGuardMode = settings.AdGuardMode,
-                AdGuardWhitelist = settings.AdGuardWhitelist,
-                AllowLan = false,
-                SystemProxyGuard = settings.SystemProxyGuard,
-                PacketLossPercent = settings.PacketLossPercent,
-                PacketLossLatencyMs = settings.PacketLossLatencyMs,
-                PacketLossApps = settings.PacketLossApps
+                TunMtu = settings.TunMtu,
+                SelectedServerId = node.Id
             };
 
-            var effectiveCoreName = useTunBridge ? "sing-box+xray" : core;
-            var configPath = Path.Combine(_store.RuntimeDirectory, (core == "xray" && !useTunBridge) ? "xray-active.json" : "singbox-active.json");
+            var configPath = Path.Combine(_store.RuntimeDirectory, core == "xray" ? "xray-active.json" : "singbox-active.json");
             string configJson;
+            bool failoverActive = false;
 
-            if (useTunBridge)
+            if (core == "sing-box")
             {
-                // 1. Start local Xray on bridgeXraySocksPort (127.0.0.1)
-                var xrayBridgeSettings = new AppSettings
-                {
-                    SocksPort = bridgeXraySocksPort,
-                    HttpPort = ResolveAvailablePort(bridgeXraySocksPort + 1, usedPorts),
-                    AllowLan = false,
-                    AdGuardMode = "off",
-                    DpiBypassFragment = settings.DpiBypassFragment,
-                    FragmentLength = settings.FragmentLength,
-                    FragmentInterval = settings.FragmentInterval
-                };
-                var xrayCfgPath = Path.Combine(_store.RuntimeDirectory, "xray-bridge.json");
-                var xrayCfgJson = _generator.GenerateXrayConfig(node, xrayBridgeSettings, new RoutingConfig { Preset = "all", InjectIntoRawJson = routing.InjectIntoRawJson });
-                await File.WriteAllTextAsync(xrayCfgPath, xrayCfgJson);
+                var peers = _store.State.Servers
+                    .Where(s => s.Id != node.Id &&
+                                (s.SubscriptionId == node.SubscriptionId || string.IsNullOrEmpty(node.SubscriptionId)))
+                    .OrderBy(s => s.PingMs is > 0 ? s.PingMs.Value : 99999)
+                    .ToList();
 
-                var xrCheck = await ValidateConfigAsync(Path.Combine(_store.CoresDirectory, "xray.exe"), "xray", xrayCfgPath);
-                if (!xrCheck.Success)
-                    return SetError($"Ошибка конфигурации xray-bridge: {ExtractErrorLine(xrCheck.Output)}");
-
-                var xrPsi = new ProcessStartInfo
-                {
-                    FileName = Path.Combine(_store.CoresDirectory, "xray.exe"),
-                    Arguments = $"run -c \"{xrayCfgPath}\"",
-                    WorkingDirectory = _store.CoresDirectory,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                xrPsi.Environment["XRAY_LOCATION_ASSET"] = _store.CoresDirectory;
-                var xrProc = Process.Start(xrPsi);
-                if (xrProc == null) return SetError("Не удалось запустить xray-bridge.");
-                xrProc.BeginOutputReadLine();
-                xrProc.BeginErrorReadLine();
-                _xrayBridgeProcess = xrProc;
-                await Task.Delay(300);
-
-                // 2. Generate sing-box WinTUN bridge config pointing to xray SOCKS5
-                configJson = _generator.GenerateSingBoxTunBridgeConfig(
-                    bridgeXraySocksPort, runtimeSettings, routing, _store.CoresDirectory, _store.RuntimeDirectory,
-                    usePerAppTunFault ? faultTestSocksPort : 0);
-                exePath = Path.Combine(_store.CoresDirectory, "sing-box.exe");
-                core = "sing-box";
-            }
-            else if (core == "sing-box")
-            {
-                configJson = _generator.GenerateSingBoxConfig(
-                    node, new List<ServerNode>(), runtimeSettings, routing, _store.CoresDirectory, _store.RuntimeDirectory,
-                    usePerAppTunFault ? faultTestSocksPort : 0,
-                    _store.State.Servers);
+                failoverActive = settings.AutoFailover && peers.Count > 0 && node.Protocol is not ("raw_singbox" or "wireguard");
+                configJson = _generator.GenerateSingBoxConfig(node, peers, runtimeSettings, routing, _store.CoresDirectory, _store.RuntimeDirectory, _store.State.Servers);
             }
             else
             {
-                configJson = _generator.GenerateXrayConfig(node, runtimeSettings, routing);
+                configJson = _generator.GenerateXrayConfig(node, runtimeSettings, routing, _store.State.Servers);
             }
 
             await File.WriteAllTextAsync(configPath, configJson);
+            AddLog("info", "skif", $"Запуск {core} для «{node.Name}» ({node.Protocol.ToUpperInvariant()}), режим: {settings.NetworkMode}, пресет: {routing.Preset}");
 
             // Validate config before starting
             var checkResult = await ValidateConfigAsync(exePath, core, configPath);
@@ -344,7 +221,6 @@ public sealed class CoreManager : IDisposable
                 if (!string.IsNullOrWhiteSpace(e.Data))
                 {
                     startupOutput.Enqueue(e.Data);
-                    TrackAdGuardBlockFromLog(e.Data);
                     AddLog(DetectLogLevel(e.Data), core, e.Data);
                 }
             };
@@ -353,7 +229,6 @@ public sealed class CoreManager : IDisposable
                 if (!string.IsNullOrWhiteSpace(e.Data))
                 {
                     startupOutput.Enqueue(e.Data);
-                    TrackAdGuardBlockFromLog(e.Data);
                     AddLog(DetectLogLevel(e.Data), core, e.Data);
                 }
             };
@@ -362,14 +237,26 @@ public sealed class CoreManager : IDisposable
                 if (_coreProcess == proc && Status.State == "connected")
                 {
                     AddLog("error", core, $"Процесс {core} неожиданно завершился (код {proc.ExitCode}).");
-                    _sysProxy.Restore();
+                    bool ksActive = _store.State.Settings.KillSwitch;
+                    if (ksActive)
+                    {
+                        _sysProxy.EnableKillSwitchBlock();
+                        AddLog("warn", "skif", "Kill Switch активен: прямой выход в интернет заблокирован до переподключения или отключения VPN.");
+                    }
+                    else
+                    {
+                        _sysProxy.Restore();
+                    }
                     Status = new ConnectionStatus
                     {
                         State = "error",
-                        LastError = $"Ядро {core} неожиданно завершилось (код {proc.ExitCode}). Проверьте журнал в разделе «Монитор».",
+                        LastError = ksActive
+                            ? $"Ядро {core} завершилось (код {proc.ExitCode}). Kill Switch блокирует прямой трафик."
+                            : $"Ядро {core} неожиданно завершилось (код {proc.ExitCode}). Проверьте журнал в разделе «Монитор».",
                         NetworkMode = settings.NetworkMode,
                         RoutingPreset = routing.Preset,
-                        IsAdmin = WindowsIntegrationService.IsAdministrator()
+                        IsAdmin = WindowsIntegrationService.IsAdministrator(),
+                        KillSwitchActive = ksActive
                     };
                     StatusChanged?.Invoke(Status);
                 }
@@ -396,38 +283,6 @@ public sealed class CoreManager : IDisposable
                 return SetError(msg);
             }
 
-            // Start transparent fault-injection relay.
-            // - In TUN mode with selected .exe apps: ONLY faultTestSocksPort receives those apps directly from WinTUN (no system proxy!).
-            // - Otherwise (proxy mode): user-facing HTTP/SOCKS ports run through the relay.
-            var faultProxy = new PacketLossProxy((lvl, msg) => AddLog(lvl, "net-test", msg));
-            faultProxy.UpdateConfig(settings.PacketLossPercent, settings.PacketLossLatencyMs);
-            try
-            {
-                if (usePerAppTunFault)
-                {
-                    faultProxy.StartMapping(IPAddress.Loopback, faultTestSocksPort, backendSocksPort);
-                    _activeHttpPort = backendHttpPort;
-                    AddLog("info", "net-test", $"Режим без прокси (TUN): симуляция для приложений [{string.Join(", ", settings.PacketLossApps)}], потеря {settings.PacketLossPercent}%, задержка {settings.PacketLossLatencyMs} мс.");
-                }
-                else
-                {
-                    var faultListenIp = settings.AllowLan ? IPAddress.Any : IPAddress.Loopback;
-                    faultProxy.StartMapping(faultListenIp, effectiveHttpPort, backendHttpPort);
-                    if (effectiveSocksPort != effectiveHttpPort)
-                        faultProxy.StartMapping(faultListenIp, effectiveSocksPort, backendSocksPort);
-                    if (settings.PacketLossPercent > 0 || settings.PacketLossLatencyMs > 0)
-                    {
-                        AddLog("warn", "net-test", $"Активна симуляция потери пакетов: {settings.PacketLossPercent}%, доп. задержка: {settings.PacketLossLatencyMs} мс.");
-                    }
-                }
-                _faultProxy = faultProxy;
-            }
-            catch (Exception ex)
-            {
-                faultProxy.Dispose();
-                return SetError($"Не удалось запустить локальный прокси-релей для тестирования сети: {ex.Message}");
-            }
-
             if (settings.NetworkMode == "proxy" || core == "xray")
             {
                 _sysProxy.Enable(effectiveHttpPort);
@@ -442,18 +297,19 @@ public sealed class CoreManager : IDisposable
             _sessionUpBytes = 0;
             _sessionDownBytes = 0;
 
+            var actualNetworkMode = (settings.NetworkMode == "tun" && core == "xray") ? "proxy" : settings.NetworkMode;
             Status = new ConnectionStatus
             {
                 State = "connected",
-                ActiveCore = effectiveCoreName,
+                ActiveCore = core,
                 ActiveServerId = node.Id,
                 ActiveServerName = node.Name,
                 ActiveProtocol = node.Protocol.ToUpperInvariant(),
-                NetworkMode = settings.NetworkMode,
+                NetworkMode = actualNetworkMode,
                 RoutingPreset = routing.Preset,
                 ConnectedSince = DateTimeOffset.UtcNow,
                 IsAdmin = isAdmin,
-                FailoverActive = settings.AutoFailover
+                FailoverActive = failoverActive
             };
             StatusChanged?.Invoke(Status);
 
@@ -461,8 +317,6 @@ public sealed class CoreManager : IDisposable
             {
                 StartTelemetryLoop(effectiveClashPort);
             }
-
-            StartGuardsLoop(effectiveHttpPort, settings.NetworkMode == "proxy" && settings.SystemProxyGuard);
 
             return Status;
         }
@@ -503,13 +357,6 @@ public sealed class CoreManager : IDisposable
 
         _sysProxy.Restore();
 
-        var faultProxy = _faultProxy;
-        _faultProxy = null;
-        if (faultProxy != null)
-        {
-            try { faultProxy.Dispose(); } catch { }
-        }
-
         var proc = _coreProcess;
         _coreProcess = null;
         if (proc != null)
@@ -526,25 +373,6 @@ public sealed class CoreManager : IDisposable
             finally
             {
                 proc.Dispose();
-            }
-        }
-
-        var bridge = _xrayBridgeProcess;
-        _xrayBridgeProcess = null;
-        if (bridge != null)
-        {
-            try
-            {
-                if (!bridge.HasExited)
-                {
-                    bridge.Kill(entireProcessTree: true);
-                    await bridge.WaitForExitAsync(new CancellationTokenSource(1500).Token);
-                }
-            }
-            catch { }
-            finally
-            {
-                bridge.Dispose();
             }
         }
 
@@ -660,7 +488,7 @@ public sealed class CoreManager : IDisposable
     public async Task<List<ActiveConnectionInfo>> GetActiveConnectionsAsync()
     {
         var list = new List<ActiveConnectionInfo>();
-        if (Status.State != "connected" || Status.ActiveCore?.Contains("sing-box", StringComparison.OrdinalIgnoreCase) != true)
+        if (Status.State != "connected" || Status.ActiveCore != "sing-box")
             return list;
 
         try
@@ -723,7 +551,7 @@ public sealed class CoreManager : IDisposable
 
     public async Task CloseConnectionAsync(string connectionId)
     {
-        if (Status.State != "connected" || Status.ActiveCore?.Contains("sing-box", StringComparison.OrdinalIgnoreCase) != true) return;
+        if (Status.State != "connected" || Status.ActiveCore != "sing-box") return;
         try
         {
             var port = _activeClashApiPort;
@@ -900,53 +728,12 @@ public sealed class CoreManager : IDisposable
         }
     }
 
-    private void TrackAdGuardBlockFromLog(string line)
-    {
-        if (_store.State.Settings.AdGuardMode == "off") return;
-        if (!line.Contains("reject", StringComparison.OrdinalIgnoreCase) &&
-            !line.Contains("NXDOMAIN", StringComparison.OrdinalIgnoreCase) &&
-            !line.Contains("adguard-dns", StringComparison.OrdinalIgnoreCase))
-            return;
-
-        Interlocked.Increment(ref _adGuardBlockedCount);
-        var m = System.Text.RegularExpressions.Regex.Match(line, @"\b([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)\b");
-        if (m.Success)
-        {
-            var host = m.Groups[1].Value;
-            if (!IPAddress.TryParse(host, out _))
-            {
-                _recentBlockedDomains.Enqueue(host);
-                while (_recentBlockedDomains.Count > 100)
-                    _recentBlockedDomains.TryDequeue(out _);
-            }
-        }
-    }
-
-    private void StartGuardsLoop(int httpPort, bool enableProxyGuard)
-    {
-        if (!enableProxyGuard) return;
-        var cts = _telemetryCts ?? new CancellationTokenSource();
-        _telemetryCts = cts;
-        var ct = cts.Token;
-
-        _ = Task.Run(async () =>
-        {
-            while (!ct.IsCancellationRequested && Status.State == "connected")
-            {
-                await Task.Delay(5000, ct);
-                if (ct.IsCancellationRequested || Status.State != "connected") break;
-                _sysProxy.EnsureEnabledIfGuarded(httpPort);
-            }
-        }, ct);
-    }
-
     public async Task<CoreDiagnostics> GetDiagnosticsAsync()
     {
         var sbPath = Path.Combine(_store.CoresDirectory, "sing-box.exe");
         var xrPath = Path.Combine(_store.CoresDirectory, "xray.exe");
         var wtPath = Path.Combine(_store.CoresDirectory, "wintun.dll");
         var rsPath = Path.Combine(_store.CoresDirectory, "rulesets", "geoip-ru.srs");
-        var adgPath = Path.Combine(_store.CoresDirectory, "rulesets", "adguard-dns.srs");
 
         return new CoreDiagnostics
         {
@@ -957,9 +744,7 @@ public sealed class CoreManager : IDisposable
             XrayVersion = File.Exists(xrPath) ? await ReadVersionLineAsync(xrPath, "version") : "Не найден",
             WintunExists = File.Exists(wtPath),
             RuleSetsExist = File.Exists(rsPath),
-            AdGuardFilterExists = File.Exists(adgPath),
-            IsAdmin = WindowsIntegrationService.IsAdministrator(),
-            LanIp = DiagnosticsService.GetLocalLanIp()
+            IsAdmin = WindowsIntegrationService.IsAdministrator()
         };
     }
 
