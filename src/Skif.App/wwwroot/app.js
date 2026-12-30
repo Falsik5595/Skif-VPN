@@ -55,10 +55,9 @@ const app = {
   diagnostics: null,
   currentView: 'connect',
   monitorTab: 'connections',
-  settingsTab: 'general',
-  processPickerTarget: 'routing',
   logLevel: 'all',
   activeSubFilter: 'all',
+  activeFolderFilter: 'all',
   processes: [],
   speedHistory: Array.from({ length: 40 }, () => ({ down: 0, up: 0 })),
   uptimeTimer: null,
@@ -196,10 +195,13 @@ function renderFlagImg(code) {
   return `<img class="flag-icon" src="flags/${code}.svg" width="18" height="13" alt="">`;
 }
 
+const THEMES = ['light', 'dark', 'everforest', 'emerald', 'graphite', 'kanagawa'];
+
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+  const valid = THEMES.includes(theme) ? theme : 'light';
+  document.documentElement.setAttribute('data-theme', valid);
   const sel = $('setTheme');
-  if (sel) sel.value = theme === 'dark' ? 'dark' : 'light';
+  if (sel) sel.value = valid;
 }
 
 // Navigation
@@ -224,7 +226,6 @@ function switchView(viewName) {
   }
 }
 
-// Render Status & Connect View
 function renderStatus() {
   if (!app.status || !app.state) return;
   const st = app.status;
@@ -255,14 +256,7 @@ function renderStatus() {
     banner.classList.add('is-hidden');
   }
 
-  // Main connect button & state strip (Mullvad-inspired semantic wash)
-  const strip = $('connectStateStrip');
-  if (strip) {
-    strip.className = 'connect-state-strip';
-    if (st.state === 'connected') strip.classList.add('is-connected');
-    else if (st.state === 'connecting') strip.classList.add('is-connecting');
-    else if (st.state === 'error') strip.classList.add('is-error');
-  }
+  // Main connect button & state label
   const stateLabel = $('connStateLabel');
   stateLabel.className = 'state-label';
   const btn = $('btnMainConnect');
@@ -270,23 +264,23 @@ function renderStatus() {
   btn.disabled = st.state === 'connecting';
 
   if (st.state === 'connected') {
-    stateLabel.textContent = `Подключен · ${st.activeCore || 'sing-box'}`;
+    stateLabel.textContent = `Подключен (${st.activeCore || 'sing-box'})`;
     stateLabel.classList.add('is-connected');
     $('btnMainConnectText').textContent = 'Отключить';
-    $('telemetryEngineLabel').textContent = st.activeCore === 'sing-box' ? 'sing-box' : (st.activeCore || 'core');
+    $('telemetryEngineLabel').textContent = st.activeCore === 'sing-box' ? 'Живой поток sing-box' : 'Ядро xray-core';
   } else if (st.state === 'connecting') {
-    stateLabel.textContent = 'Подключение...';
+    stateLabel.textContent = 'Установка соединения...';
     stateLabel.classList.add('is-connecting');
     $('btnMainConnectText').textContent = 'Подключение...';
   } else if (st.state === 'error') {
     stateLabel.textContent = 'Ошибка запуска';
     stateLabel.classList.add('is-error');
-    $('btnMainConnectText').textContent = 'Повторить';
-    $('telemetryEngineLabel').textContent = 'Остановлен';
+    $('btnMainConnectText').textContent = 'Подключить снова';
+    $('telemetryEngineLabel').textContent = 'Нет активного туннеля';
   } else {
-    stateLabel.textContent = 'Отключен';
+    stateLabel.textContent = 'Туннель отключен';
     $('btnMainConnectText').textContent = 'Подключить';
-    $('telemetryEngineLabel').textContent = 'Ожидание';
+    $('telemetryEngineLabel').textContent = 'Ожидание подключения';
     resetTelemetryDisplay();
   }
 
@@ -302,14 +296,7 @@ function renderStatus() {
   }
 
   // Selected server box
-  const selected =
-    app.state.servers.find((s) => s.id === settings.selectedServerId) ||
-    (settings.lastServerName && app.state.servers.find((s) =>
-      s.subscriptionId === settings.lastServerSubscriptionId &&
-      String(s.name || '').trim().toLowerCase() === String(settings.lastServerName).trim().toLowerCase())) ||
-    (settings.lastServerName && app.state.servers.find((s) =>
-      String(s.name || '').trim().toLowerCase() === String(settings.lastServerName).trim().toLowerCase())) ||
-    app.state.servers[0];
+  const selected = app.state.servers.find((s) => s.id === settings.selectedServerId) || app.state.servers[0];
   if (selected) {
     const fi = extractFlagInfo(selected.name);
     $('activeNodeName').innerHTML = `<span class="active-node-name-row">${renderFlagImg(fi.code)}<span>${escapeHtml(fi.displayName)}</span></span>`;
@@ -336,23 +323,9 @@ function renderStatus() {
   $('summaryCore').textContent =
     settings.corePreference === 'auto' ? 'Авто (sing-box + xray-core)' : settings.corePreference;
   $('summaryFailover').textContent = settings.autoFailover
-    ? 'Включен (при обрыве)'
+    ? (st.failoverActive ? 'Активен (urltest)' : 'Включен')
     : 'Выключен';
-  $('summaryAdGuard').textContent = settings.adGuardMode === 'family'
-    ? 'Семейная защита'
-    : settings.adGuardMode === 'standard' ? 'Стандарт (реклама)' : 'Выключен';
   $('summaryPorts').textContent = `HTTP ${settings.httpPort} / SOCKS ${settings.socksPort}`;
-
-  const loss = Number(settings.packetLossPercent || 0);
-  const lat = Number(settings.packetLossLatencyMs || 0);
-  const plRow = $('summaryPacketLossRow');
-  if (plRow) {
-    plRow.classList.toggle('is-hidden', loss <= 0 && lat <= 0);
-    const parts = [];
-    if (loss > 0) parts.push(`потеря ${loss}%`);
-    if (lat > 0) parts.push(`+${lat} мс`);
-    $('summaryPacketLoss').textContent = parts.join(' · ') || 'Потеря 0%';
-  }
 }
 
 function resetTelemetryDisplay() {
@@ -396,7 +369,6 @@ function renderSpeedChart() {
   $('chartUpLine').setAttribute('d', linePath(upCoords));
 }
 
-// Render Servers & Subscriptions
 function renderServers() {
   if (!app.state) return;
   const subs = app.state.subscriptions || [];
@@ -436,6 +408,43 @@ function renderServers() {
     }).join('');
   } else {
     subsSec.classList.add('is-hidden');
+  }
+
+  // Folders bar
+  const folders = app.state.folders || [];
+  const folderBar = $('folderBar');
+  const folderFilterBar = $('folderFilterBar');
+  if (folderBar && folderFilterBar) {
+    if (servers.length > 0 || folders.length > 0) {
+      folderBar.classList.remove('is-hidden');
+      const unfolderedCount = servers.filter((s) => !s.folderId).length;
+      const validFolderIds = new Set(['all', 'none', ...folders.map((f) => f.id)]);
+      if (!validFolderIds.has(app.activeFolderFilter)) app.activeFolderFilter = 'all';
+
+      const fChips = [
+        `<button type="button" class="filter-chip ${app.activeFolderFilter === 'all' ? 'is-active' : ''}" role="tab" aria-selected="${app.activeFolderFilter === 'all'}" data-folder-filter="all"><span>Все папки</span><span class="filter-chip-count">${servers.length}</span></button>`,
+        ...folders.map((f) => {
+          const cnt = servers.filter((s) => s.folderId === f.id).length;
+          const active = app.activeFolderFilter === f.id;
+          return `
+            <div class="filter-chip folder-chip ${active ? 'is-active' : ''}" role="tab" aria-selected="${active}" data-folder-filter="${escapeHtml(f.id)}">
+              <span>${escapeHtml(f.name)}</span>
+              <span class="filter-chip-count">${cnt}</span>
+              <button type="button" class="folder-chip-btn" data-rename-folder="${escapeHtml(f.id)}" title="Переименовать" aria-label="Переименовать папку">✎</button>
+              <button type="button" class="folder-chip-btn is-danger" data-delete-folder="${escapeHtml(f.id)}" title="Удалить папку" aria-label="Удалить папку">✕</button>
+            </div>
+          `;
+        })
+      ];
+      if (folders.length > 0 && unfolderedCount > 0) {
+        const activeNone = app.activeFolderFilter === 'none';
+        fChips.push(`<button type="button" class="filter-chip ${activeNone ? 'is-active' : ''}" role="tab" aria-selected="${activeNone}" data-folder-filter="none"><span>Без папки</span><span class="filter-chip-count">${unfolderedCount}</span></button>`);
+      }
+      folderFilterBar.innerHTML = fChips.join('');
+    } else {
+      app.activeFolderFilter = 'all';
+      folderBar.classList.add('is-hidden');
+    }
   }
 
   // Subscription filter bar ("Все", each subscription, "Вручную")
@@ -486,6 +495,10 @@ function renderServers() {
   const sortMode = $('serverSortSelect').value;
 
   let filtered = servers.filter((s) => {
+    const matchFolder =
+      app.activeFolderFilter === 'all' ||
+      (app.activeFolderFilter === 'none' ? !s.folderId : s.folderId === app.activeFolderFilter);
+    if (!matchFolder) return false;
     const matchSub =
       app.activeSubFilter === 'all' ||
       (app.activeSubFilter === 'manual' ? !s.subscriptionId : s.subscriptionId === app.activeSubFilter);
@@ -516,6 +529,13 @@ function renderServers() {
       pingHtml = `<span class="${cls}">${s.pingMs} мс</span>`;
     }
 
+    const folderSelectHtml = folders.length > 0
+      ? `<select class="select-input folder-select" data-move-folder="${escapeHtml(s.id)}" aria-label="Папка сервера">
+           <option value="">Без папки</option>
+           ${folders.map((f) => `<option value="${escapeHtml(f.id)}" ${s.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
+         </select>`
+      : '';
+
     const fi = extractFlagInfo(s.name);
     return `
       <tr class="${isSel ? 'is-selected' : ''}">
@@ -533,6 +553,7 @@ function renderServers() {
         <td class="mono muted-text">${escapeHtml(s.address)}:${s.port}</td>
         <td class="col-num mono">${pingHtml}</td>
         <td class="col-actions">
+          ${folderSelectHtml}
           <button type="button" class="btn btn-ghost btn-sm" data-ping-server="${escapeHtml(s.id)}">Пинг</button>
           <button type="button" class="btn btn-danger-ghost btn-sm" data-del-server="${escapeHtml(s.id)}">Удалить</button>
         </td>
@@ -541,7 +562,48 @@ function renderServers() {
   }).join('');
 }
 
-// Render Routing
+function buildRuleActionOptions(selectedAction, selectedServerId) {
+  const servers = (app.state && app.state.servers) || [];
+  const base = [
+    { val: 'proxy', label: 'Основной VPN' },
+    { val: 'direct', label: 'Напрямую' },
+    { val: 'block', label: 'Блокировать' }
+  ];
+  const srvOptions = servers
+    .filter((s) => s.protocol !== 'raw_xray' && s.protocol !== 'raw_singbox')
+    .map((s) => ({
+      val: `server:${s.id}`,
+      label: `Сервер: ${s.name}`
+    }));
+  const current = selectedAction === 'server' && selectedServerId ? `server:${selectedServerId}` : (selectedAction || 'proxy');
+  return [...base, ...srvOptions]
+    .map((o) => `<option value="${escapeHtml(o.val)}" ${o.val === current ? 'selected' : ''}>${escapeHtml(o.label)}</option>`)
+    .join('');
+}
+
+function parseRuleActionValue(raw) {
+  if (raw && raw.startsWith('server:')) {
+    return { action: 'server', targetServerId: raw.slice('server:'.length) };
+  }
+  return { action: raw || 'proxy', targetServerId: null };
+}
+
+function renderAdGuardStatus(ag) {
+  const el = $('adGuardStatusText');
+  if (!el) return;
+  if (!ag) {
+    el.textContent = '';
+    return;
+  }
+  if (ag.exists) {
+    const kb = Math.round((ag.sizeBytes || 0) / 1024);
+    const dt = ag.lastUpdated ? new Date(ag.lastUpdated).toLocaleDateString('ru-RU') : '—';
+    el.textContent = `adguard-dns.srs: ${kb} КБ · обновлён ${dt} (+${ag.fallbackDomainCount || 0} доменов Pinterest/fallback)`;
+  } else {
+    el.textContent = `Локальный .srs не загружен · активен встроенный список (${ag.fallbackDomainCount || 0} доменов, вкл. Pinterest)`;
+  }
+}
+
 function renderRouting() {
   if (!app.state) return;
   const r = app.state.routing;
@@ -553,8 +615,13 @@ function renderRouting() {
   });
 
   $('chkInjectRawJson').checked = r.injectIntoRawJson !== false;
-  renderAdGuard();
-  populateRuleServerSelects();
+
+  const actionSelect = $('ruleActionSelect');
+  if (actionSelect) {
+    const prevVal = actionSelect.value;
+    const parsed = parseRuleActionValue(prevVal);
+    actionSelect.innerHTML = buildRuleActionOptions(parsed.action, parsed.targetServerId);
+  }
 
   const rules = r.customRules || [];
   if (rules.length === 0) {
@@ -572,25 +639,8 @@ function renderRouting() {
     ip_cidr: 'IP / CIDR',
     process_name: 'Процесс'
   };
-  const actionLabels = {
-    proxy: ['Через VPN', 'tag-proxy'],
-    direct: ['Напрямую', 'tag-direct'],
-    block: ['Блокировать', 'tag-block']
-  };
-  const serversById = new Map((app.state.servers || []).map((s) => [s.id, s]));
 
-  $('rulesTableBody').innerHTML = rules.map((rule) => {
-    let [aLabel, aCls] = actionLabels[rule.action] || ['Через VPN', 'tag-proxy'];
-    if (rule.action === 'proxy' && rule.targetServerId) {
-      const targetSrv = serversById.get(rule.targetServerId);
-      if (targetSrv) {
-        const info = extractFlagInfo(targetSrv.name);
-        aLabel = `VPN → ${escapeHtml(info.displayName)}`;
-      } else {
-        aLabel = 'Основной VPN';
-      }
-    }
-    return `
+  $('rulesTableBody').innerHTML = rules.map((rule) => `
       <tr>
         <td>
           <label class="switch">
@@ -600,16 +650,18 @@ function renderRouting() {
         </td>
         <td>${escapeHtml(typeLabels[rule.type] || rule.type)}</td>
         <td class="mono">${escapeHtml(rule.value)}</td>
-        <td><span class="tag ${aCls}">${aLabel}</span></td>
+        <td>
+          <select class="select-input select-sm" data-rule-action="${escapeHtml(rule.id)}" style="max-width:210px;">
+            ${buildRuleActionOptions(rule.action, rule.targetServerId)}
+          </select>
+        </td>
         <td class="col-actions">
           <button type="button" class="btn btn-danger-ghost btn-sm" data-del-rule="${escapeHtml(rule.id)}">Удалить</button>
         </td>
       </tr>
-    `;
-  }).join('');
+    `).join('');
 }
 
-// Render Monitor & Logs
 async function refreshConnections() {
   if (!app.status || app.status.state !== 'connected' || app.status.activeCore !== 'sing-box') {
     $('connsEmptyState').classList.remove('is-hidden');
@@ -682,7 +734,6 @@ function renderLogs() {
   panel.scrollTop = panel.scrollHeight;
 }
 
-// Render Settings & Diagnostics
 function renderSettings() {
   if (!app.state) return;
   const s = app.state.settings;
@@ -699,176 +750,19 @@ function renderSettings() {
   $('setAutoStart').checked = !!s.autoStartWindows;
   $('setAutoConnect').checked = !!s.autoConnectOnLaunch;
   $('setMinimizeTray').checked = !!s.minimizeToTray;
-  $('setAllowLan').checked = !!s.allowLan;
-  $('setProxyGuard').checked = s.systemProxyGuard !== false;
-
-  const lossPct = Number(s.packetLossPercent || 0);
-  const lossLat = Number(s.packetLossLatencyMs || 0);
-  $('setPacketLoss').value = lossPct;
-  $('packetLossValueLabel').textContent = `${lossPct}%`;
-  $('setPacketLossLatency').value = lossLat;
-  const plBadge = $('packetLossStatusBadge');
-  if (lossPct > 0 || lossLat > 0) {
-    const labelParts = [];
-    if (lossPct > 0) labelParts.push(`Потеря ${lossPct}%`);
-    if (lossLat > 0) labelParts.push(`+${lossLat} мс`);
-    plBadge.textContent = labelParts.join(' · ');
-    plBadge.classList.add('is-active');
-  } else {
-    plBadge.textContent = 'Выключено';
-    plBadge.classList.remove('is-active');
-  }
-  refreshPacketLossStats();
-  renderPacketLossApps();
-  updateNetTestModeBanner();
 
   if (app.diagnostics) {
     const d = app.diagnostics;
-    $('lanShareDesc').textContent = s.allowLan
-      ? `Доступно в локальной сети: HTTP ${d.lanIp}:${s.httpPort} / SOCKS ${d.lanIp}:${s.socksPort}`
-      : 'Разрешает подключение других устройств в Wi-Fi (ТВ, консоль, телефон) к прокси Skif.';
     $('diagnosticsList').textContent = [
-      `Папка ядер:  ${d.coresDirectory}`,
-      `sing-box:    ${d.singBoxExists ? d.singBoxVersion : 'Не найден'}`,
-      `xray-core:   ${d.xrayExists ? d.xrayVersion : 'Не найден'}`,
-      `wintun.dll:  ${d.wintunExists ? 'Готов' : 'Не найден'}`,
-      `Базы .srs:   ${d.ruleSetsExist ? 'Загружены (RU + Private)' : 'Не найдены'}`,
-      `AdGuard SRS: ${d.adGuardFilterExists ? 'Загружен (AdGuard DNS Filter)' : 'Не загружен (нажмите «Обновить»)'}`,
-      `LAN IP:      ${d.lanIp}`,
-      `Права:       ${d.isAdmin ? 'Администратор (TUN доступен)' : 'Обычный пользователь'}`
+      `Папка ядер: ${d.coresDirectory}`,
+      `sing-box:   ${d.singBoxExists ? d.singBoxVersion : 'Не найден'}`,
+      `xray-core:  ${d.xrayExists ? d.xrayVersion : 'Не найден'}`,
+      `wintun.dll: ${d.wintunExists ? 'Готов' : 'Не найден'}`,
+      `Базы .srs:  ${d.ruleSetsExist ? 'Загружены (RU + Private)' : 'Не найдены (используются базовые суффиксы)'}`,
+      `Права:      ${d.isAdmin ? 'Администратор (TUN доступен)' : 'Обычный пользователь'}`
     ].join('\n');
     $('btnRestartAdminSettings').classList.toggle('is-hidden', d.isAdmin);
   }
-}
-
-function renderAdGuard() {
-  if (!app.state) return;
-  const s = app.state.settings;
-  const mode = s.adGuardMode || 'off';
-  document.querySelectorAll('[data-adguard-mode]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.adguardMode === mode);
-  });
-
-  const wl = s.adGuardWhitelist || [];
-  $('adGuardWhitelistTags').innerHTML = wl.map((d) => `
-    <button type="button" class="wl-chip mono" data-rm-wl="${escapeHtml(d)}" title="Удалить из белого списка">
-      <span>${escapeHtml(d)}</span>
-      <span aria-hidden="true">✕</span>
-    </button>
-  `).join('');
-}
-
-function renderPacketLossStats(stats) {
-  const el = $('packetLossStats');
-  if (!el || !stats) return;
-  const tcp = `TCP: ${stats.totalConnections || 0} (сброс ${stats.droppedConnections || 0}, пауз ${stats.delayedChunks || 0}, обрывов ${stats.resetStreams || 0})`;
-  const udp = `UDP: ${stats.totalUdpPackets || 0} (сброс ${stats.droppedUdpPackets || 0}, задержка ${stats.delayedUdpPackets || 0})`;
-  el.textContent = `${tcp} · ${udp}`;
-}
-
-function populateRuleServerSelects() {
-  if (!app.state) return;
-  const servers = app.state.servers || [];
-  const optionsHtml = [
-    '<option value="">Основной VPN</option>',
-    ...servers.map((s) => {
-      const cleanName = extractFlagInfo(s.name).displayName;
-      return `<option value="${escapeHtml(s.id)}">${escapeHtml(cleanName)}</option>`;
-    })
-  ].join('');
-
-  const fillSelect = (id, preferredRegex) => {
-    const el = $(id);
-    if (!el) return;
-    const prev = el.value;
-    el.innerHTML = optionsHtml;
-    if (prev && servers.some((s) => s.id === prev)) {
-      el.value = prev;
-    } else if (preferredRegex) {
-      const match = servers.find((s) => preferredRegex.test(s.name || ''));
-      if (match) el.value = match.id;
-    }
-  };
-
-  fillSelect('ruleServerSelect', null);
-  fillSelect('presetGeminiServerSelect', /\bus\b|usa|сша|america|ashburn|manassas|new york|los angeles|dallas|miami|seattle|chicago|🇺🇸/i);
-  fillSelect('presetTf2ServerSelect', /\b(fi|de|nl|se|pl|ee|lv|lt)\b|финлянд|герман|нидерланд|швец|helsinki|frankfurt|nuremberg|amsterdam|stockholm|warsaw|🇫🇮|🇩🇪|🇳🇱|🇸🇪|🇵🇱/i);
-
-  const serverSel = $('ruleServerSelect');
-  const actionSel = $('ruleActionSelect');
-  if (serverSel && actionSel) {
-    serverSel.disabled = actionSel.value !== 'proxy';
-  }
-}
-
-async function refreshPacketLossStats() {
-  try {
-    const stats = await bridge.call('getPacketLossStats');
-    renderPacketLossStats(stats);
-  } catch { }
-}
-
-function renderPacketLossApps() {
-  const wrap = $('packetLossAppsList');
-  if (!wrap || !app.state) return;
-  const apps = app.state.settings.packetLossApps || [];
-  if (apps.length === 0) {
-    wrap.innerHTML = '<span class="muted-text">Приложения не выбраны — в режиме TUN потеря пакетов не применяется.</span>';
-    return;
-  }
-  wrap.innerHTML = apps.map((a) => `
-    <button type="button" class="wl-chip mono" data-rm-plapp="${escapeHtml(a)}" title="Убрать приложение">
-      <span>${escapeHtml(a)}</span>
-      <span aria-hidden="true">×</span>
-    </button>
-  `).join('');
-}
-
-function updateNetTestModeBanner() {
-  const banner = $('netTestModeBanner');
-  const text = $('netTestModeText');
-  const btnTun = $('btnNetTestSwitchTun');
-  const btnAdmin = $('btnNetTestRestartAdmin');
-  if (!banner || !app.state) return;
-
-  const isTun = app.state.settings.networkMode === 'tun';
-  const isAdmin = !!app.status?.isAdmin;
-  const appsCount = (app.state.settings.packetLossApps || []).length;
-
-  banner.classList.remove('is-ok');
-  btnTun.classList.add('is-hidden');
-  btnAdmin.classList.add('is-hidden');
-
-  if (isTun && isAdmin) {
-    banner.classList.add('is-ok');
-    text.textContent = appsCount > 0
-      ? `Режим без прокси (TUN) активен — потеря пакетов применяется только к выбранным приложениям (${appsCount}).`
-      : 'Режим без прокси (TUN) готов — добавьте одно или несколько приложений (.exe) ниже.';
-  } else if (!isAdmin) {
-    text.textContent = 'Для работы полностью без прокси (TUN по выбранным .exe) нужны права администратора Windows.';
-    btnAdmin.classList.remove('is-hidden');
-  } else {
-    text.textContent = 'Сейчас активен системный прокси. Переключитесь на TUN, чтобы тестировать выбранные приложения полностью без прокси.';
-    btnTun.classList.remove('is-hidden');
-  }
-}
-
-async function refreshAdGuardStats() {
-  try {
-    const stats = await bridge.call('getAdGuardStats');
-    $('adGuardBlockedBadge').textContent = `Заблокировано: ${stats.blockedCount || 0}`;
-    const recent = stats.recentBlocked || [];
-    if (recent.length > 0) {
-      $('adGuardBlockedFeed').classList.remove('is-hidden');
-      $('adGuardBlockedTags').innerHTML = recent.slice(0, 15).map((d) => `
-        <button type="button" class="wl-chip mono" data-allow-blocked="${escapeHtml(d)}" title="Добавить в белый список">
-          <span>+ ${escapeHtml(d)}</span>
-        </button>
-      `).join('');
-    } else {
-      $('adGuardBlockedFeed').classList.add('is-hidden');
-    }
-  } catch { }
 }
 
 // Modals
@@ -941,9 +835,10 @@ function bindEvents() {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
-  // Theme toggle in sidebar
+  // Theme toggle in sidebar cycles through all installed themes
   $('quickThemeBtn').addEventListener('click', async () => {
-    const next = app.state.settings.theme === 'dark' ? 'light' : 'dark';
+    const cur = THEMES.indexOf(app.state.settings.theme);
+    const next = THEMES[(cur + 1) % THEMES.length];
     const res = await bridge.call('updateSettings', { theme: next });
     app.state.settings = res.settings;
     applyTheme(next);
@@ -1072,6 +967,83 @@ function bindEvents() {
   $('serverSearchInput').addEventListener('input', renderServers);
   $('serverSortSelect').addEventListener('change', renderServers);
 
+  // Folders events
+  $('btnNewFolder')?.addEventListener('click', () => {
+    $('folderModalTitle').textContent = 'Новая папка';
+    $('folderEditId').value = '';
+    $('folderNameInput').value = '';
+    $('folderError').classList.add('is-hidden');
+    openModal('folderModal');
+  });
+
+  $('folderForm')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const errEl = $('folderError');
+    errEl.classList.add('is-hidden');
+    const editId = $('folderEditId').value;
+    const name = $('folderNameInput').value.trim();
+    try {
+      const res = editId
+        ? await bridge.call('renameFolder', { id: editId, name })
+        : await bridge.call('createFolder', { name });
+      app.state.folders = res.folders;
+      closeModal('folderModal');
+      renderServers();
+      showToast(editId ? 'Папка переименована' : 'Папка создана');
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('is-hidden');
+    }
+  });
+
+  $('folderFilterBar')?.addEventListener('click', async (ev) => {
+    const renBtn = ev.target.closest('[data-rename-folder]');
+    if (renBtn) {
+      ev.stopPropagation();
+      const folder = (app.state.folders || []).find((f) => f.id === renBtn.dataset.renameFolder);
+      if (!folder) return;
+      $('folderModalTitle').textContent = 'Переименовать папку';
+      $('folderEditId').value = folder.id;
+      $('folderNameInput').value = folder.name;
+      $('folderError').classList.add('is-hidden');
+      openModal('folderModal');
+      return;
+    }
+
+    const delBtn = ev.target.closest('[data-delete-folder]');
+    if (delBtn) {
+      ev.stopPropagation();
+      const res = await bridge.call('deleteFolder', { id: delBtn.dataset.deleteFolder });
+      app.state.folders = res.folders;
+      app.state.servers = res.servers;
+      if (app.activeFolderFilter === delBtn.dataset.deleteFolder) app.activeFolderFilter = 'all';
+      renderServers();
+      showToast('Папка удалена (серверы сохранены)');
+      return;
+    }
+
+    const chip = ev.target.closest('[data-folder-filter]');
+    if (!chip) return;
+    app.activeFolderFilter = chip.dataset.folderFilter;
+    renderServers();
+  });
+
+  $('serversTableBody').addEventListener('change', async (ev) => {
+    const sel = ev.target.closest('[data-move-folder]');
+    if (!sel) return;
+    try {
+      const res = await bridge.call('moveServerToFolder', {
+        serverId: sel.dataset.moveFolder,
+        folderId: sel.value || null
+      });
+      app.state.servers = res.servers;
+      renderServers();
+      showToast(sel.value ? 'Сервер перемещен в папку' : 'Сервер убран из папки');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   $('subFilterBar').addEventListener('click', (ev) => {
     const chip = ev.target.closest('[data-sub-filter]');
     if (!chip) return;
@@ -1118,8 +1090,7 @@ function bindEvents() {
     const selBtn = ev.target.closest('[data-select-server]');
     if (selBtn) {
       const res = await bridge.call('selectServer', { serverId: selBtn.dataset.selectServer });
-      if (res.settings) app.state.settings = res.settings;
-      else app.state.settings.selectedServerId = res.selectedServerId;
+      app.state.settings.selectedServerId = res.selectedServerId;
       app.status = res.status;
       renderServers();
       renderStatus();
@@ -1169,43 +1140,41 @@ function bindEvents() {
     renderRouting();
   });
 
-  $('ruleActionSelect').addEventListener('change', (ev) => {
-    $('ruleServerSelect').disabled = ev.target.value !== 'proxy';
-  });
-
-  $('btnApplyGeminiPreset').addEventListener('click', async () => {
-    try {
-      const targetServerId = $('presetGeminiServerSelect').value || '';
-      const res = await bridge.call('applyRoutingPreset', { preset: 'gemini_ai', targetServerId });
-      app.state.routing = res.routing;
-      renderRouting();
-      showToast(`Пресет Gemini применён (добавлено: ${res.added}, обновлено: ${res.updated})`);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  $('btnApplyTf2Preset').addEventListener('click', async () => {
-    try {
-      const targetServerId = $('presetTf2ServerSelect').value || '';
-      const res = await bridge.call('applyRoutingPreset', { preset: 'titanfall2_ea', targetServerId });
-      app.state.routing = res.routing;
-      renderRouting();
-      showToast(`Пресет Titanfall 2 / EA применён (добавлено: ${res.added}, обновлено: ${res.updated})`);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
+  const routeTestForm = $('routeTestForm');
+  if (routeTestForm) {
+    routeTestForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const input = ($('routeTestInput').value || '').trim();
+      const box = $('routeTestResult');
+      if (!input || !box) return;
+      box.style.display = 'block';
+      box.textContent = 'Проверка маршрута...';
+      try {
+        const res = await bridge.call('testRoute', { input });
+        const cls = res.action === 'block' ? 'tag-block' : (res.action === 'direct' ? 'tag-direct' : 'tag-proxy');
+        box.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="tag ${cls}">${escapeHtml(res.targetLabel)}</span>
+            <span class="mono">${escapeHtml(res.normalized)}</span>
+            <span class="muted-text">· ${escapeHtml(res.matchedRule)}</span>
+          </div>
+          ${res.note ? `<div class="muted-text" style="margin-top:6px;">${escapeHtml(res.note)}</div>` : ''}
+        `;
+      } catch (err) {
+        box.textContent = err.message || 'Ошибка проверки';
+      }
+    });
+  }
 
   $('addRuleForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     try {
-      const action = $('ruleActionSelect').value;
+      const parsed = parseRuleActionValue($('ruleActionSelect').value);
       const res = await bridge.call('addRoutingRule', {
         type: $('ruleTypeSelect').value,
         value: $('ruleValueInput').value,
-        action,
-        targetServerId: action === 'proxy' ? ($('ruleServerSelect').value || null) : null
+        action: parsed.action,
+        targetServerId: parsed.targetServerId
       });
       app.state.routing = res.routing;
       $('ruleValueInput').value = '';
@@ -1222,6 +1191,23 @@ function bindEvents() {
       const res = await bridge.call('toggleRoutingRule', { id: chk.dataset.toggleRule });
       app.state.routing = res.routing;
       renderRouting();
+      return;
+    }
+    const sel = ev.target.closest('[data-rule-action]');
+    if (sel) {
+      try {
+        const parsed = parseRuleActionValue(sel.value);
+        const res = await bridge.call('updateRoutingRule', {
+          id: sel.dataset.ruleAction,
+          action: parsed.action,
+          targetServerId: parsed.targetServerId
+        });
+        app.state.routing = res.routing;
+        showToast('Маршрут правила обновлён');
+      } catch (err) {
+        showToast(err.message);
+        renderRouting();
+      }
     }
   });
 
@@ -1236,15 +1222,6 @@ function bindEvents() {
 
   // Process picker modal
   $('btnPickProcess').addEventListener('click', async () => {
-    app.processPickerTarget = 'routing';
-    openModal('processModal');
-    $('processList').innerHTML = '<div class="empty-inline">Загрузка списка процессов...</div>';
-    app.processes = await bridge.call('getRunningProcesses');
-    renderProcessList('');
-  });
-
-  $('btnPickPacketLossApp').addEventListener('click', async () => {
-    app.processPickerTarget = 'nettest';
     openModal('processModal');
     $('processList').innerHTML = '<div class="empty-inline">Загрузка списка процессов...</div>';
     app.processes = await bridge.call('getRunningProcesses');
@@ -1252,28 +1229,14 @@ function bindEvents() {
   });
 
   $('procSearchInput').addEventListener('input', (ev) => renderProcessList(ev.target.value));
-  $('processList').addEventListener('click', async (ev) => {
+  $('processList').addEventListener('click', (ev) => {
     const item = ev.target.closest('[data-pick-proc]');
-    if (!item) return;
-    if (app.processPickerTarget === 'nettest') {
-      try {
-        const res = await bridge.call('addPacketLossApp', { app: item.dataset.pickProc });
-        app.state.settings = res.settings;
-        app.status = res.status;
-        renderPacketLossApps();
-        renderStatus();
-        if (res.packetLossStats) renderPacketLossStats(res.packetLossStats);
-        closeModal('processModal');
-        showToast(`Добавлено приложение: ${item.dataset.pickProc}`);
-      } catch (err) {
-        showToast(err.message);
-      }
-      return;
+    if (item) {
+      $('ruleTypeSelect').value = 'process_name';
+      $('ruleValueInput').value = item.dataset.pickProc;
+      closeModal('processModal');
+      $('ruleValueInput').focus();
     }
-    $('ruleTypeSelect').value = 'process_name';
-    $('ruleValueInput').value = item.dataset.pickProc;
-    closeModal('processModal');
-    $('ruleValueInput').focus();
   });
 
   // Monitor sub-tabs & actions
@@ -1352,274 +1315,59 @@ function bindEvents() {
   bindSetting('setAutoFailover', 'autoFailover', 'bool');
   bindSetting('setFailoverInterval', 'failoverIntervalSec', 'int');
   bindSetting('setDpiFragment', 'dpiBypassFragment', 'bool');
+  bindSetting('setKillSwitch', 'killSwitch', 'bool');
+  bindSetting('setBlockAds', 'blockAds', 'bool');
   bindSetting('setTheme', 'theme');
   bindSetting('setAutoStart', 'autoStartWindows', 'bool');
   bindSetting('setAutoConnect', 'autoConnectOnLaunch', 'bool');
   bindSetting('setMinimizeTray', 'minimizeToTray', 'bool');
-  bindSetting('setAllowLan', 'allowLan', 'bool');
-  bindSetting('setProxyGuard', 'systemProxyGuard', 'bool');
-
-  // Settings sub-tabs (General vs !! Net Test)
-  document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      app.settingsTab = btn.dataset.settingsTab;
-      document.querySelectorAll('[data-settings-tab]').forEach((b) => {
-        const active = b.dataset.settingsTab === app.settingsTab;
-        b.classList.toggle('is-active', active);
-        b.setAttribute('aria-selected', String(active));
-      });
-      $('settingsGeneralTab').classList.toggle('is-hidden', app.settingsTab !== 'general');
-      $('settingsNetTestTab').classList.toggle('is-hidden', app.settingsTab !== 'nettest');
-      if (app.settingsTab === 'nettest') {
-        refreshPacketLossStats();
-        updateNetTestModeBanner();
-      }
-    });
-  });
-
-  $('btnNetTestSwitchTun').addEventListener('click', async () => {
-    const res = await bridge.call('updateSettings', { networkMode: 'tun' });
-    app.state.settings = res.settings;
-    app.status = res.status;
-    renderStatus();
-    renderSettings();
-    showToast('Включен режим TUN (без прокси)');
-  });
-
-  $('btnNetTestRestartAdmin').addEventListener('click', () => bridge.call('restartAsAdmin'));
-
-  $('packetLossAppForm').addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const val = $('packetLossAppInput').value.trim();
-    if (!val) return;
-    try {
-      const res = await bridge.call('addPacketLossApp', { app: val });
-      app.state.settings = res.settings;
-      app.status = res.status;
-      $('packetLossAppInput').value = '';
-      renderPacketLossApps();
-      renderStatus();
-      if (res.packetLossStats) renderPacketLossStats(res.packetLossStats);
-      showToast(`Добавлено приложение: ${val}`);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  $('packetLossAppsList').addEventListener('click', async (ev) => {
-    const chip = ev.target.closest('[data-rm-plapp]');
-    if (!chip) return;
-    const res = await bridge.call('removePacketLossApp', { app: chip.dataset.rmPlapp });
-    app.state.settings = res.settings;
-    app.status = res.status;
-    renderPacketLossApps();
-    renderStatus();
-    if (res.packetLossStats) renderPacketLossStats(res.packetLossStats);
-  });
-
-  // Packet loss / network testing controls (live, no core restart)
-  const applyPacketLoss = async (lossPct, latencyMs) => {
-    const clampedLoss = Math.max(0, Math.min(100, parseInt(lossPct, 10) || 0));
-    const clampedLat = Math.max(0, Math.min(2000, parseInt(latencyMs, 10) || 0));
-    $('setPacketLoss').value = clampedLoss;
-    $('packetLossValueLabel').textContent = `${clampedLoss}%`;
-    $('setPacketLossLatency').value = clampedLat;
-    const res = await bridge.call('updateSettings', {
-      packetLossPercent: clampedLoss,
-      packetLossLatencyMs: clampedLat
-    });
-    app.state.settings = res.settings;
-    app.status = res.status;
-    renderStatus();
-    renderSettings();
-    if (res.packetLossStats) renderPacketLossStats(res.packetLossStats);
-  };
-
-  $('setPacketLoss').addEventListener('input', (ev) => {
-    $('packetLossValueLabel').textContent = `${ev.target.value}%`;
-  });
-
-  $('setPacketLoss').addEventListener('change', async (ev) => {
-    await applyPacketLoss(ev.target.value, $('setPacketLossLatency').value);
-    showToast(`Потеря пакетов: ${ev.target.value}%`);
-  });
-
-  $('setPacketLossLatency').addEventListener('change', async (ev) => {
-    await applyPacketLoss($('setPacketLoss').value, ev.target.value);
-    showToast('Задержка обновлена');
-  });
-
-  document.querySelectorAll('[data-loss-preset]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const pct = parseInt(btn.dataset.lossPreset, 10);
-      await applyPacketLoss(pct, $('setPacketLossLatency').value);
-      showToast(pct > 0 ? `Установлена потеря пакетов: ${pct}%` : 'Потеря пакетов отключена');
-    });
-  });
-
-  $('btnDisablePacketLoss').addEventListener('click', async () => {
-    await applyPacketLoss(0, 0);
-    showToast('Тестирование сети отключено (0%, 0 мс)');
-  });
-
-  $('btnResetPacketLossStats').addEventListener('click', async () => {
-    const stats = await bridge.call('resetPacketLossStats');
-    renderPacketLossStats(stats);
-    showToast('Счётчики сброшены');
-  });
-
-  // 1-Click IP & Service check
-  $('btnRunNetCheck').addEventListener('click', async () => {
-    const btn = $('btnRunNetCheck');
-    btn.disabled = true;
-    btn.textContent = 'Проверка...';
-    $('netCheckIpSummary').textContent = 'Определение внешнего IP, страны и проверка сервисов...';
-    try {
-      const res = await bridge.call('runNetworkCheck');
-      const code = (res.countryCode || '').toLowerCase();
-      const flagHtml = AVAILABLE_FLAGS.has(code) ? renderFlagImg(code) + ' ' : '';
-      const loc = [res.country, res.city].filter(Boolean).join(', ');
-      const isp = res.isp ? ` · ${res.isp}` : '';
-      $('netCheckIpSummary').innerHTML = res.ip
-        ? `${flagHtml}<strong class="mono">${escapeHtml(res.ip)}</strong> ${escapeHtml(loc)}${escapeHtml(isp)}`
-        : 'Не удалось определить внешний IP';
-
-      const grid = $('serviceCheckGrid');
-      grid.classList.remove('is-hidden');
-      grid.innerHTML = (res.services || []).map((svc) => `
-        <div class="service-pill ${svc.ok ? 'service-pill-ok' : 'service-pill-fail'}">
-          <strong>${escapeHtml(svc.name)}</strong>
-          <span class="mono">${svc.ok ? `${svc.latencyMs} мс` : escapeHtml(svc.detail)}</span>
-        </div>
-      `).join('');
-    } catch (err) {
-      $('netCheckIpSummary').textContent = `Ошибка проверки: ${err.message}`;
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Проверить';
-    }
-  });
-
-  // AdGuard controls
-  document.querySelectorAll('[data-adguard-mode]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const res = await bridge.call('updateSettings', { adGuardMode: btn.dataset.adguardMode });
-      app.state.settings = res.settings;
-      app.status = res.status;
-      renderAdGuard();
-      renderStatus();
-      showToast('Режим AdGuard обновлен');
-    });
-  });
-
-  $('adGuardWhitelistForm').addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const val = $('adGuardWhitelistInput').value.trim();
-    if (!val) return;
-    try {
-      const res = await bridge.call('addAdGuardWhitelist', { domain: val });
-      app.state.settings = res.settings;
-      $('adGuardWhitelistInput').value = '';
-      renderAdGuard();
-      showToast(`Домен ${val} добавлен в белый список`);
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  $('adGuardWhitelistTags').addEventListener('click', async (ev) => {
-    const chip = ev.target.closest('[data-rm-wl]');
-    if (!chip) return;
-    const res = await bridge.call('removeAdGuardWhitelist', { domain: chip.dataset.rmWl });
-    app.state.settings = res.settings;
-    renderAdGuard();
-  });
-
-  $('adGuardBlockedTags').addEventListener('click', async (ev) => {
-    const chip = ev.target.closest('[data-allow-blocked]');
-    if (!chip) return;
-    const domain = chip.dataset.allowBlocked;
-    const res = await bridge.call('addAdGuardWhitelist', { domain });
-    app.state.settings = res.settings;
-    renderAdGuard();
-    showToast(`${domain} разрешен в AdGuard`);
-  });
-
-  // Backup Export / Import
-  $('btnExportBackup').addEventListener('click', async () => {
-    try {
-      const res = await bridge.call('exportBackup');
-      if (res.saved) showToast('Резервная копия сохранена');
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  $('btnImportBackup').addEventListener('click', async () => {
-    try {
-      const res = await bridge.call('importBackup');
-      if (res.imported) {
-        app.state = res.state;
-        applyTheme(app.state.settings.theme);
-        renderStatus();
-        renderServers();
-        renderRouting();
-        renderSettings();
-        showToast('Резервная копия восстановлена');
-      }
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  // Update GeoIP / GeoSite / AdGuard filters
-  $('btnUpdateFilters').addEventListener('click', async () => {
-    const btn = $('btnUpdateFilters');
-    btn.disabled = true;
-    btn.textContent = 'Обновление...';
-    try {
-      const res = await bridge.call('updateFilters');
-      app.diagnostics = res.diagnostics;
-      renderSettings();
-      showToast(res.message || 'Фильтры обновлены');
-    } catch (err) {
-      showToast(`Ошибка обновления: ${err.message}`);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Обновить фильтры и Geo-базы';
-    }
-  });
-
-  setInterval(() => {
-    if (app.currentView === 'routing' && app.status?.state === 'connected') {
-      refreshAdGuardStats();
-    }
-    if (app.currentView === 'settings') {
-      refreshPacketLossStats();
-  renderPacketLossApps();
-  updateNetTestModeBanner();
-    }
-  }, 3000);
 
   $('btnRestartAdminSettings').addEventListener('click', () => bridge.call('restartAsAdmin'));
   $('btnOpenCores').addEventListener('click', () => bridge.call('openCoresFolder'));
 
-  $('btnCheckUpdate').addEventListener('click', async () => {
-    await checkForUpdates({ manual: true });
-  });
+  const btnUpdateAdGuard = $('btnUpdateAdGuard');
+  if (btnUpdateAdGuard) {
+    btnUpdateAdGuard.addEventListener('click', async () => {
+      btnUpdateAdGuard.disabled = true;
+      const orig = btnUpdateAdGuard.textContent;
+      btnUpdateAdGuard.textContent = 'Обновление...';
+      try {
+        const res = await bridge.call('updateAdGuard');
+        renderAdGuardStatus(res.status);
+        showToast(res.result?.updated ? 'Фильтр AdGuard обновлён' : `Не удалось обновить: ${res.result?.error || 'ошибка сети'}`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btnUpdateAdGuard.disabled = false;
+        btnUpdateAdGuard.textContent = orig;
+      }
+    });
+  }
 
-  $('btnApplyUpdate').addEventListener('click', async () => {
-    try {
-      const btn = $('btnApplyUpdate');
-      btn.disabled = true;
-      btn.textContent = 'Перезапуск...';
-      await bridge.call('applyUpdate');
-    } catch (err) {
-      $('btnApplyUpdate').disabled = false;
-      $('btnApplyUpdate').textContent = 'Установить и перезапустить';
-      showToast(err.message);
-    }
-  });
+  const btnCheckIp = $('btnCheckIp');
+  if (btnCheckIp) {
+    btnCheckIp.addEventListener('click', async () => {
+      const box = $('ipCheckBox');
+      if (!box) return;
+      btnCheckIp.disabled = true;
+      box.style.display = 'block';
+      box.textContent = 'Проверка IP и сервисов...';
+      try {
+        const res = await bridge.call('checkIp');
+        const fmt = (label, s) => s && s.ok ? `${label}: OK (${s.ms} мс)` : `${label}: нет`;
+        const loc = [res.country, res.city].filter(Boolean).join(', ');
+        const line1 = res.ipError ? `IP: ошибка (${res.ipError})` : `IP: ${res.ip}${loc ? ` · ${loc}` : ''}${res.isp ? ` · ${res.isp}` : ''}`;
+        const line2 = `${fmt('YouTube', res.youtube)} | ${fmt('Google', res.google)} | ${fmt('TG', res.telegram)}`;
+        const line3 = `${fmt('Discord', res.discord)} | ${fmt('Gemini', res.gemini)}`;
+        box.textContent = `${line1}\n${line2}\n${line3}`;
+        box.style.whiteSpace = 'pre-line';
+      } catch (e) {
+        box.textContent = `Ошибка проверки: ${e.message || e}`;
+      } finally {
+        btnCheckIp.disabled = false;
+      }
+    });
+  }
 
   // Add modal tabs & forms
   document.querySelectorAll('[data-add-tab]').forEach((btn) => {
@@ -1738,6 +1486,7 @@ async function init() {
     app.status = data.status;
     app.logs = data.logs || [];
     app.diagnostics = data.diagnostics;
+    renderAdGuardStatus(data.adGuard);
 
     applyTheme(app.state.settings.theme);
     renderStatus();
@@ -1746,47 +1495,8 @@ async function init() {
     renderSettings();
     renderLogs();
     renderSpeedChart();
-    checkForUpdates({ manual: false });
   } catch (err) {
     showToast(`Ошибка инициализации: ${err.message}`);
-  }
-}
-
-async function checkForUpdates({ manual }) {
-  const titleEl = $('updateStatusTitle');
-  const descEl = $('updateStatusDesc');
-  const applyBtn = $('btnApplyUpdate');
-  const checkBtn = $('btnCheckUpdate');
-  if (!titleEl || !descEl || !applyBtn) return;
-
-  if (manual && checkBtn) {
-    checkBtn.disabled = true;
-    checkBtn.textContent = 'Проверка...';
-  }
-  try {
-    const res = await bridge.call('checkUpdate');
-    if (res.available) {
-      const fromGh = res.source === 'github';
-      titleEl.textContent = `Доступно обновление${res.versionLabel ? ` (${res.versionLabel})` : ''}`;
-      descEl.textContent = res.message || (fromGh
-        ? 'Найдена новая версия на GitHub Releases. Нажмите «Установить и перезапустить».'
-        : 'Сборка готова в dist_next. Нажмите «Установить и перезапустить», чтобы применить её за пару секунд.');
-      applyBtn.textContent = fromGh ? 'Скачать и установить' : 'Установить и перезапустить';
-      applyBtn.classList.remove('is-hidden');
-      showToast(`Доступно обновление Skif${res.versionLabel ? ` (${res.versionLabel})` : ''}`);
-    } else {
-      titleEl.textContent = 'Обновлений нет';
-      descEl.textContent = res.message || 'Установлена актуальная версия.';
-      applyBtn.classList.add('is-hidden');
-      if (manual) showToast(res.message || 'Установлена актуальная версия');
-    }
-  } catch (err) {
-    if (manual) showToast(`Ошибка проверки обновлений: ${err.message}`);
-  } finally {
-    if (checkBtn) {
-      checkBtn.disabled = false;
-      checkBtn.textContent = 'Проверить обновления';
-    }
   }
 }
 
