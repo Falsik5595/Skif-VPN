@@ -104,7 +104,8 @@ class SkifVpnService : VpnService() {
                 node = node,
                 settings = state.settings,
                 routing = state.routing,
-                mtu = 1500
+                mtu = 1500,
+                allServers = state.servers
             )
 
             val builder = Builder()
