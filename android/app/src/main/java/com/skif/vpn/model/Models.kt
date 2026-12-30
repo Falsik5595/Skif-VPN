@@ -23,6 +23,7 @@ data class AppSettings(
     val remoteDns: String = "1.1.1.1",
     val directDns: String = "77.88.8.8",
     val dpiBypassFragment: Boolean = false,
+    val blockAds: Boolean = false,
     val fragmentLength: String = "10-30",
     val fragmentInterval: String = "10-20",
     val urlTestTarget: String = "http://cp.cloudflare.com/generate_204",
@@ -44,7 +45,8 @@ data class RoutingRule(
     val id: String = UUID.randomUUID().toString().take(10),
     val type: String = "domain_suffix", // domain_suffix | domain_keyword | ip_cidr
     val value: String = "",
-    val action: String = "proxy", // proxy | direct | block
+    val action: String = "proxy", // proxy | direct | block | server
+    val targetServerId: String? = null,
     val enabled: Boolean = true
 )
 
