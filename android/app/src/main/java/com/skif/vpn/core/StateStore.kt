@@ -39,6 +39,30 @@ class StateStore(context: Context) {
 
     @Suppress("USELESS_ELVIS")
     private fun normalize(parsed: AppState): AppState {
+        val rawSettings = parsed.settings ?: com.skif.vpn.model.AppSettings()
+        val safeSettings = rawSettings.copy(
+            theme = rawSettings.theme ?: "light",
+            remoteDns = rawSettings.remoteDns ?: "1.1.1.1",
+            directDns = rawSettings.directDns ?: "77.88.8.8",
+            fragmentLength = rawSettings.fragmentLength ?: "10-30",
+            fragmentInterval = rawSettings.fragmentInterval ?: "10-20",
+            urlTestTarget = rawSettings.urlTestTarget ?: "http://cp.cloudflare.com/generate_204"
+        )
+        val rawRouting = parsed.routing ?: com.skif.vpn.model.RoutingConfig()
+        val safeRules = (rawRouting.customRules ?: emptyList()).map { r ->
+            r.copy(
+                id = r.id ?: java.util.UUID.randomUUID().toString().take(10),
+                type = r.type ?: "domain_suffix",
+                value = r.value ?: "",
+                action = r.action ?: "proxy"
+            )
+        }
+        val safeRouting = rawRouting.copy(
+            preset = rawRouting.preset ?: "ru_direct",
+            appSplitMode = rawRouting.appSplitMode ?: "all",
+            selectedAppPackages = rawRouting.selectedAppPackages ?: emptyList(),
+            customRules = safeRules
+        )
         val safeFolders = (parsed.folders ?: emptyList()).map { f ->
             f.copy(
                 icon = f.icon?.ifBlank { "📁" } ?: "📁",
@@ -46,6 +70,8 @@ class StateStore(context: Context) {
             )
         }
         return parsed.copy(
+            settings = safeSettings,
+            routing = safeRouting,
             subscriptions = parsed.subscriptions ?: emptyList(),
             folders = safeFolders,
             servers = parsed.servers ?: emptyList()
