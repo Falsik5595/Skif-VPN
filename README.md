@@ -1,83 +1,46 @@
 # Skif VPN
 
-Двухъядерный VPN-клиент для **Windows** и **Android** на базе **sing-box** и **xray-core**.
+Лёгкий и быстрый VPN-клиент для **Windows** и **Android** с двухъядерной архитектурой (**sing-box** + **xray-core**), гибкой маршрутизацией, встроенным фильтром рекламы **AdGuard** и новым **OLED-интерфейсом**.
 
-[![Latest Release](https://img.shields.io/github/v/release/Falsik5595/Skif-VPN?label=release)](https://github.com/Falsik5595/Skif-VPN/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+## Возможности
 
-## Скриншоты (Windows)
+- **Новый OLED-интерфейс:** минималистичная тёмная тема (`#050507`), компактная боковая панель, круглая кнопка подключения с волнами и концентрическими кольцами, карточка активного сервера с флагом и задержкой, 3-колоночная телеметрия и живой поиск по настройкам.
+- **Раздел «Внешний вид» и «Звук» (Windows):** выбор цвета интерфейса и акцента, HEX-поля, эффект снега с настройкой интенсивности, скорости и притяжения к курсору, уменьшение анимаций, живое предпросмотра кнопки и локальные звуки интерфейса (Web Audio API).
+- **Два ядра:** `sing-box` (основное: WinTUN, нативный `urltest`/Failover, живой мониторинг скорости и соединений, VLESS Reality, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard) и `xray-core` (для `xhttp`/`splithttp`, TLS-фрагментации DPI и сырых Xray JSON).
+- **Совместимость с подписками:** Marzban, 3x-ui, Remnawave, base64, Clash YAML, одиночные ссылки и WireGuard `.conf`. Сырые JSON-конфиги сохраняют пресеты маршрутизации и сплит-туннелинг Skif.
+- **Маршрутизация и Pre-Connect Route Tester:** пресеты «Весь трафик», «РФ-сайты и локалка напрямую», «Только выбранные через VPN», пользовательские правила по доменам, IP/CIDR и `.exe`-процессам, маршрутизация отдельных правил на разные серверы и проверка маршрута ещё до подключения.
+- **Блокировка рекламы (0% фоновой нагрузки):** локальный бинарный фильтр `adguard-dns.srs` в `sing-box` (Windows) и встроенный список рекламных и трекинг-доменов (включая Pinterest) внутри `xray-core` (Android).
+- **Умный установщик Windows (`Skif-Setup.exe`):** чистая установка с выбором папки, ярлыками и удалением через Windows, а при наличии старой версии — автоматическое **обновление поверх** с сохранением всех настроек и подписок.
 
-| Подключение и трафик | Мульти-серверная маршрутизация |
-|---|---|
-| ![Skif — Подключение](screenshot-connect.png) | ![Skif — Маршрутизация](screenshot-routing.png) |
+## Скриншоты
 
-### Скриншоты (Android)
+### Android (OLED)
 
-| Подключение | Локальный прокси | Маршрутизация и AdGuard |
-|---|---|---|
-| <img src="android-connect.png" width="240" alt="Skif Android — Подключение"> | <img src="android-proxy.png" width="240" alt="Skif Android — Прокси"> | <img src="android-routing.png" width="240" alt="Skif Android — Маршрутизация"> |
+| Главная | Маршрутизация | Правила | Настройки |
+| --- | --- | --- | --- |
+| ![Skif Android Главная](docs/screenshots/android-connect.jpg) | ![Skif Android Маршрутизация](docs/screenshots/android-routing.jpg) | ![Skif Android Правила](docs/screenshots/android-rules.jpg) | ![Skif Android Настройки](docs/screenshots/android-settings.jpg) |
 
-## Скачать
+### Windows (OLED)
 
-- **Windows (64-bit, Windows 10/11):** [Skif-Setup.exe](https://github.com/Falsik5595/Skif-VPN/releases/latest/download/Skif-Setup.exe) (`93.2 МБ`)
-- **Android (7.0+ / API 24, `arm64-v8a`):** [Skif.apk](https://github.com/Falsik5595/Skif-VPN/releases/latest/download/Skif.apk) (`31.4 МБ`)
+| Главная | Серверы | Маршруты | Внешний вид |
+| --- | --- | --- | --- |
+| ![Skif Windows Главная](docs/screenshots/win-home.png) | ![Skif Windows Серверы](docs/screenshots/win-servers.png) | ![Skif Windows Маршруты](docs/screenshots/win-routing.png) | ![Skif Windows Внешний вид](docs/screenshots/win-appearance.png) |
 
-> Ссылки выше всегда ведут на **последний релиз** (`releases/latest`).  
-> У Android-клиента собственная нумерация версий (в релизе `v1.0.0` приложен `Skif.apk` версии `1.6.0`).
+## Установка
 
-> **Почему установщик `Skif-Setup.exe` весит 93.2 МБ?**  
-> В один автономный файл уже включены: `.NET 9 Runtime`, оба ядра (`sing-box` и `xray-core`), драйвер `wintun.dll`, локальные базы `geoip`/`geosite`/`.srs` и фильтр AdGuard. На чистой Windows не требуется ничего докачивать.
+- **Windows:** скачайте и запустите **`Skif-Setup.exe`** со страницы [Releases](https://github.com/Falsik5595/Skif-VPN/releases). Если в папке уже установлена предыдущая версия, установщик автоматически обновит файлы с сохранением настроек и подписок.
+- **Android:** скачайте и установите **`Skif.apk`** со страницы [Releases](https://github.com/Falsik5595/Skif-VPN/releases).
 
-### Контрольные суммы (`v1.0.0`, SHA-256)
-
-| Файл | SHA-256 | VirusTotal |
-|---|---|---|
-| `Skif-Setup.exe` | `3700d544e7a2519505eb112522cda0d01e468bd342d89513b17b7e0ae098fec0` | [Проверить хэш](https://www.virustotal.com/gui/file/3700d544e7a2519505eb112522cda0d01e468bd342d89513b17b7e0ae098fec0) |
-| `Skif.apk` | `8bc7fb2340e1ccba3911ece2077707a5d6cb8beb2b8a335b11a7074118c9c76a` | [Проверить хэш](https://www.virustotal.com/gui/file/8bc7fb2340e1ccba3911ece2077707a5d6cb8beb2b8a335b11a7074118c9c76a) |
-
----
-
-## Возможности (Windows)
-
-- **Два ядра:** `sing-box` (WinTUN, живой мониторинг скорости и соединений через Clash API, VLESS Reality, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard) и `xray-core` (`xhttp`/`splithttp`, TLS-фрагментация DPI и сырые Xray JSON).
-- **Мульти-серверная маршрутизация:** можно направлять разные сайты и `.exe`-процессы через **разные VPN-серверы одновременно** (или напрямую / блокировать), включая быстрые пресеты:
-  - **Gemini / Google AI** (домены Gemini, AI Studio, Generative Language API)
-  - **Titanfall 2 / EA** (`Titanfall2.exe`, `NorthstarLauncher.exe`, `EADesktop.exe`)
-- **Совместимость с подписками и JSON:** Marzban, 3x-ui, Remnawave, base64, Clash YAML, одиночные ссылки и WireGuard `.conf`. Сырые JSON сохраняют пресеты маршрутизации и сплит-туннелинг Skif.
-- **Встроенный AdGuard DNS и блокировщик рекламы** (с белым списком доменов).
-- **Диагностика сети (тест потери пакетов):** встроенный модуль имитации потерь и задержки для TCP и UDP (`SOCKS5 UDP ASSOCIATE`) в режиме TUN по выбранным приложениям `.exe`.
-- **Надёжное сохранение последнего сервера:** не сбрасывается на первый узел после автообновления подписки и перезапуска ПК.
-- **Автообновление через GitHub Releases:** проверка при запуске и в разделе «Настройки» → «Обновления».
-- **Системный трей и защита прокси:** автоматическое восстановление системного прокси при выходе, автозапуск и автоподключение.
-
-## Возможности (Android)
-
-- **Требования:** Android 7.0+ (`minSdk = 24`), `arm64-v8a`.
-- Поддержка подписок и основных протоколов (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, WireGuard).
-- Системный VPN-режим с маршрутизацией и обходом локальных/выбранных адресов.
-
-> Примечание: мульти-серверные пресеты (`Gemini`, `Titanfall 2`) и вкладка диагностики потерь пакетов сейчас реализованы только в Windows-клиенте.
-
----
-
-## Установка и безопасность
+## Сборка и проверка
 
 ### Windows
-1. Скачайте и запустите `Skif-Setup.exe` (устанавливается в `%LOCALAPPDATA%\Programs\Skif` без прав администратора).
-2. Выберите ярлыки и нажмите **«Установить»**.
-3. **Права администратора:**
-   - Режим **«Системный прокси»** работает **без** прав администратора.
-   - Права администратора требуются **только для режима TUN** (создание виртуального сетевого интерфейса `skif-tun` для перехвата игр, Discord, Telegram и мульти-серверных правил).
+```powershell
+.\.tools\dotnet\dotnet.exe build .\src\Skif.App\Skif.App.csproj -c Release --no-restore
+.\.tools\dotnet\dotnet.exe run --project .\tests\Skif.Tests\Skif.Tests.csproj -c Release --no-restore
+```
 
 ### Android
-1. Скачайте `Skif.apk` и установите на устройство (`arm64-v8a`, Android 7.0+).
-2. При необходимости разрешите установку из браузера.
-
-### Статус исходного кода
-В этом репозитории опубликованы исходный код Windows-клиента (`src/`, `tests/`) и готовые релизные сборки. Личные данные, подписки и настройки хранятся исключительно локально (`%APPDATA%\Skif\` на Windows) и не передаются разработчикам. Перед запуском можно сверить контрольные суммы SHA-256 и отчёты VirusTotal выше.
-
----
-
-## Лицензия
-
-[MIT](LICENSE)
+```powershell
+cd android
+.\gradlew.bat assembleRelease --no-daemon
+```
