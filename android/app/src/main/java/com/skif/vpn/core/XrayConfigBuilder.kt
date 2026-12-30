@@ -15,7 +15,8 @@ object XrayConfigBuilder {
         node: ServerNode,
         settings: AppSettings,
         routing: RoutingConfig,
-        mtu: Int = 1500
+        mtu: Int = 1500,
+        allServers: List<ServerNode> = emptyList()
     ): String {
         if (node.protocol == "raw_xray" && !node.rawJson.isNullOrBlank()) {
             return buildInjectedRawXray(node.rawJson, settings, routing, mtu)
@@ -27,8 +28,26 @@ object XrayConfigBuilder {
         root.add("policy", buildPolicy())
         root.add("dns", buildDns(settings, routing))
         root.add("inbounds", buildInbounds(mtu))
-        root.add("outbounds", buildOutbounds(node, settings))
-        root.add("routing", buildRouting(routing, "proxy"))
+        val outbounds = buildOutbounds(node, settings)
+        val customTags = mutableMapOf<String, String>()
+        for (rule in routing.customRules.filter { it.enabled && it.action == "server" && !it.targetServerId.isNullOrBlank() }) {
+            val sid = rule.targetServerId!!
+            if (sid in customTags) continue
+            if (sid == node.id) {
+                customTags[sid] = "proxy"
+                continue
+            }
+            val target = allServers.firstOrNull { it.id == sid } ?: continue
+            if (target.protocol == "raw_xray") continue
+            val tag = "node-custom-$sid"
+            val built = buildOutbounds(target, settings.copy(dpiBypassFragment = false))
+            val first = built.firstOrNull()?.asJsonObject ?: continue
+            first.addProperty("tag", tag)
+            outbounds.add(first)
+            customTags[sid] = tag
+        }
+        root.add("outbounds", outbounds)
+        root.add("routing", buildRouting(routing, "proxy", settings.blockAds, customTags))
         return gson.toJson(root)
     }
 
@@ -319,7 +338,12 @@ object XrayConfigBuilder {
         return stream
     }
 
-    private fun buildRouting(routing: RoutingConfig, proxyTag: String): JsonObject {
+    private fun buildRouting(
+        routing: RoutingConfig,
+        proxyTag: String,
+        blockAds: Boolean = false,
+        customTags: Map<String, String> = emptyMap()
+    ): JsonObject {
         val rules = JsonArray()
 
         // Hijack DNS port 53 from TUN
@@ -337,12 +361,23 @@ object XrayConfigBuilder {
             addProperty("outboundTag", "direct")
         })
 
+        if (blockAds) {
+            rules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("domain", JsonArray().apply {
+                    for (d in RouteTester.adBlockDomains) add("domain:$d")
+                })
+                addProperty("outboundTag", "block")
+            })
+        }
+
         // Custom rules take priority over preset
         for (rule in routing.customRules.filter { it.enabled && it.value.isNotBlank() }) {
             val v = rule.value.trim()
             val target = when (rule.action) {
                 "direct" -> "direct"
                 "block" -> "block"
+                "server" -> customTags[rule.targetServerId] ?: proxyTag
                 else -> proxyTag
             }
             val obj = JsonObject().apply {
@@ -434,7 +469,7 @@ object XrayConfigBuilder {
             if (!hasDns) obs.add(JsonObject().apply { addProperty("tag", "dns-out"); addProperty("protocol", "dns") })
         }
 
-        root.add("routing", buildRouting(routing, proxyTag))
+        root.add("routing", buildRouting(routing, proxyTag, settings.blockAds))
         if (!root.has("dns")) root.add("dns", buildDns(settings, routing))
         return gson.toJson(root)
     }
