@@ -39,7 +39,10 @@ Skif is a **VPN client** (not a browser). Do not re-introduce browser tabs, adbl
 - Do **not** run two Gradle commands concurrently (causes Kotlin daemon file collisions).
 
 ### UI & Comments
-- Aesthetic: **Nordic Utility** (`DESIGN.md`) — calm surfaces, crisp `1px` borders, one slate-blue accent (`#2B5B84` light / `#6CA6D9` dark), `tabular-nums` for speeds/pings/percentages.
+- Aesthetic: **OLED Utility** (default `#050507` canvas with monochrome `#EDEDED` accent, customizable via **Внешний вид** view) + preset themes (`dark`, `graphite`, `everforest`, `emerald`, `kanagawa`, `light`).
+- Layout: Compact `78px` left icon+label rail with Skif's own geometric route-arcs mark and 1.75px stroke SVGs; 6 views (`Главная`, `Серверы`, `Маршруты`, `Монитор`, `Настройки`, `Вид`).
+- Appearance & Effects: Surface/accent swatches, HEX inputs, optional snow `<canvas>`, reduced-motion toggle, and optional Web Audio API UI tones persisted in `localStorage` (`skif_appearance_v1`) without altering C# `state.json`.
+- Use `tabular-nums` for speeds, pings, traffic counters, and timers.
 - Comments explain *why* (constraints, workarounds, protocol rules), not *what*. No decorative banners, workflow narration, or restating function names.
 
 ## 3. Cross-Platform Feature Parity
@@ -87,10 +90,21 @@ Verify the built APK before publishing:
 
 ## 6. Current Audit: Weak Spots, Test Gaps & Scaling Priorities
 
-*Last audited: 2026-12-30.*
+*Last audited: 2026-12-30 (Windows installer, UI scrolling, and leak audit).*
+
+### Resolved in Latest Audit
+- **Windows server list scrolling:** Fixed flex clipping (`.view` now uses `flex: 1 0 auto; min-height: max-content;` with `.view-connect { min-height: 100%; }`, `.table-panel` uses `overflow-x: auto; overflow-y: visible; flex-shrink: 0;`, and `.main-content` sets `min-height: 0; overflow-x: hidden;`).
+- **Windows folder filter chips visibility:** `renderServers()` now toggles `is-hidden` directly on `#folderFilterBar` (previously toggled only the empty `#folderBar` wrapper).
+- **Windows empty search state:** Server table now displays an inline empty message when search/filters match 0 nodes.
+- **Windows theme vs custom colors sync:** Explicit preset theme switches now clear `useCustomColors` in `localStorage` (`skif_appearance_v1`) so custom swatches do not silently override preset themes on next launch.
+- **Windows Release DevTools:** `AreDevToolsEnabled` in `MainForm.cs` is now gated behind `#if DEBUG`.
+- **Windows installer (`Skif.Installer`):** Version/title/badge/registry `DisplayVersion` now read dynamically from assembly version (`1.2.0`), and `Uninstall.cmd` writes UTF-8 without BOM with `chcp 65001 >nul` for Cyrillic/space paths.
+- **Installer leak verification:** Verified `src/Skif.Installer/payload.zip` and `%LOCALAPPDATA%\Programs\Skif\` contain zero `state.json`, `browser.json`, `runtime/`, `webview2/`, `profiles/`, `.apk`, `.pdb`, `.lnk`, `.log`, or `.jks` files. Note: `Skif.exe` reads user data from `%APPDATA%\Skif\state.json`, which persists across reinstalls on the same PC.
 
 ### Known Weak Spots & Technical Debt
 - **Windows `SystemProxyService` crash recovery:** If `Skif.exe` is killed forcefully (`taskkill /F`) while system proxy is enabled, `ProxyEnable=1` remains set in Windows registry until the user manually disables it or connects/disconnects again. Add a persisted guard file (`proxy-guard.json`) checked at startup.
+- **Windows `dist/` staging hygiene:** `dist/` currently holds local `Skif.apk`, `Skif.lnk`, and `Skif.pdb` alongside Windows binaries. Always stage `payload.zip` with explicit exclusions (`*.apk`, `*.pdb`, `*.lnk`, `state.json*`, `browser.json*`, `runtime/`, `webview2/`, `profiles/`).
+- **Windows `IncyLocalCache.cs`:** Reads `%LOCALAPPDATA%\incy\incy.db` read-only as a fallback when a subscription returns only decoy nodes; document this clearly so users are aware of cross-client local cache lookup on the same PC.
 - **Android per-app multi-server routing:** Because `libv2ray.aar` reads packets from `VpnService` TUN without exposing per-packet app UIDs, per-app splitting on Android currently supports `VPN` / `Direct` natively, while multi-server routing (`action: "server"`) works for domain/IP rules. Full per-app multi-server on Android requires migrating to `sing-box` (`libbox`) or root/SOCKS per-app routing.
 - **Raw JSON + multi-server rules:** `GenerateInjectedRawSingBox` and `GenerateInjectedRawXray` currently fall back to the primary proxy tag for `action: "server"` rules instead of injecting extra `node-custom-*` outbounds.
 - **AdGuard on `xray-core`:** Windows `sing-box` uses the full local binary `adguard-dns.srs` ruleset, while `xray-core` (Windows & Android) uses the compact `FallbackAdDomains` list. Consider bundling/syncing `geosite:category-ads-all` or keeping `sing-box` as default on Windows.
