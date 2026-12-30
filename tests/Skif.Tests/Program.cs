@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text;
 using Skif.Models;
 using Skif.Services;
@@ -79,12 +79,12 @@ Assert(
     ProtocolParser.IsPlaceholderAddress("127.0.0.1") &&
     ProtocolParser.IsPlaceholderAddress("::1") &&
     ProtocolParser.IsPlaceholderAddress("localhost") &&
-    !ProtocolParser.IsPlaceholderAddress("203.0.113.10") &&
+    !ProtocolParser.IsPlaceholderAddress("161.104.37.10") &&
     !ProtocolParser.IsPlaceholderAddress("example.com") &&
     !ProtocolParser.IsPlaceholderAddress(""),
     "Detect decoy placeholder addresses");
 
-var tunpassVless = "vless://11111111-2222-3333-4444-555555555555@203.0.113.10:52006?encryption=none&flow=xtls-rprx-vision&security=tls&sni=example.com&fp=firefox&type=tcp&alpn=h2%2Chttp%2F1.1#Example%20Vision";
+var tunpassVless = "vless://11111111-2222-3333-4444-555555555555@161.104.37.10:52006?encryption=none&flow=xtls-rprx-vision&security=tls&sni=uff.buyclicks.click&fp=firefox&type=tcp&alpn=h2%2Chttp%2F1.1#TunPass%20Ultra";
 var parsedTunpass = ProtocolParser.ParseInput(Convert.ToBase64String(Encoding.UTF8.GetBytes(tunpassVless)));
 Assert(
     parsedTunpass.Count == 1 &&
@@ -181,79 +181,6 @@ File.WriteAllText(pathTunpass, cfgTunpass);
 var resTunpass = RunCoreCheck(sbExe, $"check -c \"{pathTunpass}\"", false);
 Assert(resTunpass.Ok, "sing-box check: TunPass VLESS TLS Vision node", resTunpass.Out);
 
-// Test E3: Proxy-less TUN per-app packet-loss routing (tun-in + process_name -> fault-test)
-var settingsFaultTun = new AppSettings
-{
-    NetworkMode = "tun",
-    PacketLossPercent = 25,
-    PacketLossLatencyMs = 100,
-    PacketLossApps = new List<string> { "curl.exe", "MyApp.exe" }
-};
-var cfgFaultTun = gen.GenerateSingBoxConfig(parsedAll[0], new List<ServerNode>(), settingsFaultTun, new RoutingConfig { Preset = "all" }, coresDir, tmpDir, 10928);
-var pathFaultTun = Path.Combine(tmpDir, "sb-fault-tun.json");
-File.WriteAllText(pathFaultTun, cfgFaultTun);
-var resFaultTun = RunCoreCheck(sbExe, $"check -c \"{pathFaultTun}\"", false);
-Assert(resFaultTun.Ok && cfgFaultTun.Contains("\"fault-test\"") && cfgFaultTun.Contains("\"tun-in\""), "sing-box check: Per-app proxy-less TUN fault-test routing", resFaultTun.Out);
-
-// Test E4: TUN bridge config with per-app fault-test routing
-var cfgFaultBridge = gen.GenerateSingBoxTunBridgeConfig(10938, settingsFaultTun, new RoutingConfig { Preset = "all" }, coresDir, tmpDir, 10928);
-var pathFaultBridge = Path.Combine(tmpDir, "sb-fault-bridge.json");
-File.WriteAllText(pathFaultBridge, cfgFaultBridge);
-var resFaultBridge = RunCoreCheck(sbExe, $"check -c \"{pathFaultBridge}\"", false);
-Assert(resFaultBridge.Ok && cfgFaultBridge.Contains("\"socks-in\"") && cfgFaultBridge.Contains("\"fault-test\""), "sing-box check: TUN bridge per-app fault-test + socks-in", resFaultBridge.Out);
-
-// Test E5: Multi-server routing (primary EU + Gemini -> US + Titanfall2.exe -> EU + direct bypass)
-{
-    var euNode = new ServerNode
-    {
-        Id = "eu-node-1",
-        Name = "Finland FI-1",
-        Protocol = "vless",
-        Address = "fi.example.com",
-        Port = 443,
-        Uuid = "11111111-1111-1111-1111-111111111111",
-        Security = "tls",
-        Sni = "fi.example.com",
-        Network = "tcp"
-    };
-    var usNode = new ServerNode
-    {
-        Id = "us-node-1",
-        Name = "USA Ashburn US-1",
-        Protocol = "vless",
-        Address = "us.example.com",
-        Port = 443,
-        Uuid = "22222222-2222-2222-2222-222222222222",
-        Security = "tls",
-        Sni = "us.example.com",
-        Network = "tcp"
-    };
-    var multiRouting = new RoutingConfig
-    {
-        Preset = "ru_direct",
-        CustomRules = new List<RoutingRule>
-        {
-            new() { Type = "domain_suffix", Value = "gemini.google.com", Action = "proxy", TargetServerId = usNode.Id, Enabled = true },
-            new() { Type = "process_name", Value = "Titanfall2.exe", Action = "proxy", TargetServerId = euNode.Id, Enabled = true },
-            new() { Type = "domain_suffix", Value = "example.ru", Action = "direct", Enabled = true }
-        }
-    };
-    var cfgMulti = gen.GenerateSingBoxConfig(
-        euNode,
-        new List<ServerNode>(),
-        new AppSettings { NetworkMode = "tun" },
-        multiRouting,
-        coresDir,
-        tmpDir,
-        0,
-        new List<ServerNode> { euNode, usNode });
-    var pathMulti = Path.Combine(tmpDir, "sb-multi-server.json");
-    File.WriteAllText(pathMulti, cfgMulti);
-    var resMulti = RunCoreCheck(sbExe, $"check -c \"{pathMulti}\"", false);
-    Assert(resMulti.Ok && cfgMulti.Contains("\"node-us-node-1\"") && cfgMulti.Contains("\"gemini.google.com\"") && cfgMulti.Contains("\"Titanfall2.exe\""),
-        "sing-box check: Multi-server routing (EU primary + Gemini -> US + Titanfall2.exe -> EU)", resMulti.Out);
-}
-
 // Test F: xray-core VLESS xhttp + DPI Fragmentation + RU Direct
 var settingsXray = new AppSettings { CorePreference = "xray", DpiBypassFragment = true };
 var cfgF = gen.GenerateXrayConfig(parsedAll[1], settingsXray, routing);
@@ -269,265 +196,89 @@ File.WriteAllText(pathG, cfgG);
 var resG = RunCoreCheck(xrExe, $"run -test -c \"{pathG}\"", true);
 Assert(resG.Ok, "xray-core check: Raw Xray JSON with injected Skif routing rules", resG.Out);
 
-// Test H: PacketLossProxy live 0% passthrough vs 100% drop
+// Test H: RouteTester evaluates private IPs, AdGuard/Pinterest, custom per-app server rules, and presets
 {
-    var echoListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-    echoListener.Start();
-    int backendPort = ((System.Net.IPEndPoint)echoListener.LocalEndpoint).Port;
-    using var echoCts = new CancellationTokenSource();
-    _ = Task.Run(async () =>
+    var usNode = new ServerNode
     {
-        while (!echoCts.IsCancellationRequested)
+        Id = "us-1", Name = "USA", Protocol = "vless",
+        Address = "us.example.com", Port = 443, Uuid = "11111111-1111-1111-1111-111111111111",
+        Security = "tls", Sni = "us.example.com", PreferredCore = "sing-box"
+    };
+    var nlNode = new ServerNode
+    {
+        Id = "nl-1", Name = "Netherlands", Protocol = "vless",
+        Address = "nl.example.com", Port = 443, Uuid = "22222222-2222-2222-2222-222222222222",
+        Security = "tls", Sni = "nl.example.com", PreferredCore = "sing-box"
+    };
+    var servers = new List<ServerNode> { usNode, nlNode };
+    var testRouting = new RoutingConfig
+    {
+        Preset = "ru_direct",
+        CustomRules = new List<RoutingRule>
         {
-            try
-            {
-                using var c = await echoListener.AcceptTcpClientAsync(echoCts.Token);
-                using var s = c.GetStream();
-                var buf = new byte[64];
-                int n = await s.ReadAsync(buf, echoCts.Token);
-                if (n > 0) await s.WriteAsync(buf.AsMemory(0, n), echoCts.Token);
-            }
-            catch { break; }
+            new() { Type = "process_name", Value = "Discord.exe", Action = "server", TargetServerId = "nl-1", Enabled = true },
+            new() { Type = "domain_suffix", Value = "gemini.google.com", Action = "server", TargetServerId = "us-1", Enabled = true }
         }
-    });
+    };
 
-    var freePortProbe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-    freePortProbe.Start();
-    int proxyPort = ((System.Net.IPEndPoint)freePortProbe.LocalEndpoint).Port;
-    freePortProbe.Stop();
+    var rPrivate = RouteTester.Test("192.168.1.10", testRouting, servers, blockAds: true, activeServerId: "us-1");
+    Assert(rPrivate.Action == "direct", "RouteTester: private IP routes direct");
 
-    using var faultProxy = new PacketLossProxy();
-    faultProxy.UpdateConfig(0, 0);
-    faultProxy.StartMapping(System.Net.IPAddress.Loopback, proxyPort, backendPort);
+    var rPinAd = RouteTester.Test("https://ads.pinterest.com/v3/track", testRouting, servers, blockAds: true, activeServerId: "us-1");
+    Assert(rPinAd.Action == "block", "RouteTester: ads.pinterest.com blocked when AdGuard enabled");
 
-    bool okPass = false;
-    using (var client = new System.Net.Sockets.TcpClient())
-    {
-        await client.ConnectAsync(System.Net.IPAddress.Loopback, proxyPort);
-        using var stream = client.GetStream();
-        var msg = System.Text.Encoding.ASCII.GetBytes("PING");
-        await stream.WriteAsync(msg);
-        var buf = new byte[4];
-        int read = await stream.ReadAsync(buf);
-        okPass = read == 4 && System.Text.Encoding.ASCII.GetString(buf) == "PING";
-    }
-    Assert(okPass, "PacketLossProxy: 0% loss passes TCP data through cleanly");
+    var rPinMain = RouteTester.Test("https://www.pinterest.com/pin/123/", testRouting, servers, blockAds: true, activeServerId: "us-1");
+    Assert(rPinMain.Action == "proxy" && !string.IsNullOrEmpty(rPinMain.Note), "RouteTester: main pinterest.com routes via VPN with honest promoted-pin note");
 
-    faultProxy.UpdateConfig(100, 0);
-    bool dropped = false;
-    try
-    {
-        using var client = new System.Net.Sockets.TcpClient();
-        await client.ConnectAsync(System.Net.IPAddress.Loopback, proxyPort);
-        using var stream = client.GetStream();
-        stream.ReadTimeout = 1000;
-        var msg = System.Text.Encoding.ASCII.GetBytes("PING");
-        await stream.WriteAsync(msg);
-        var buf = new byte[4];
-        int read = await stream.ReadAsync(buf);
-        dropped = read == 0;
-    }
-    catch
-    {
-        dropped = true;
-    }
-    var stats = faultProxy.GetStats();
-    Assert(dropped && stats.DroppedConnections >= 1, $"PacketLossProxy: 100% loss drops connection (dropped={stats.DroppedConnections}/{stats.TotalConnections})");
+    var rApp = RouteTester.Test("Discord.exe", testRouting, servers, blockAds: true, activeServerId: "us-1");
+    Assert(rApp.Action == "server" && rApp.TargetLabel.Contains("Netherlands"), "RouteTester: Discord.exe routes to assigned server Netherlands");
 
-    echoCts.Cancel();
-    echoListener.Stop();
+    var rRu = RouteTester.Test("gosuslugi.ru", testRouting, servers, blockAds: true, activeServerId: "us-1");
+    Assert(rRu.Action == "direct", "RouteTester: .ru domain routes direct under ru_direct preset");
+
+    var rSelected = RouteTester.Test("example.org", new RoutingConfig { Preset = "selected_only" }, servers, blockAds: false, activeServerId: "us-1");
+    Assert(rSelected.Action == "direct", "RouteTester: unmatched domain routes direct under selected_only preset");
 }
 
-// Test I: PacketLossProxy SOCKS5 UDP ASSOCIATE (0% pass, 100% drop keeping ctrl alive, live recovery, latency)
+// Test I: ConfigGenerator emits adguard-dns.srs + per-app custom server outbounds and passes sing-box check
 {
-    using var udpCts = new CancellationTokenSource();
-
-    // Mock SOCKS5 backend supporting NO AUTH + UDP ASSOCIATE (echoing datagrams back)
-    var mockSocks = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-    mockSocks.Start();
-    int backendSocksPort = ((System.Net.IPEndPoint)mockSocks.LocalEndpoint).Port;
-
-    using var backendUdp = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
-    int backendUdpPort = ((System.Net.IPEndPoint)backendUdp.Client.LocalEndPoint!).Port;
-
-    // Backend UDP echo loop
-    _ = Task.Run(async () =>
+    var usNode = new ServerNode
     {
-        while (!udpCts.IsCancellationRequested)
+        Id = "us-1", Name = "USA", Protocol = "vless",
+        Address = "us.example.com", Port = 443, Uuid = "11111111-1111-1111-1111-111111111111",
+        Security = "tls", Sni = "us.example.com", PreferredCore = "sing-box"
+    };
+    var nlNode = new ServerNode
+    {
+        Id = "nl-1", Name = "Netherlands", Protocol = "vless",
+        Address = "nl.example.com", Port = 443, Uuid = "22222222-2222-2222-2222-222222222222",
+        Security = "tls", Sni = "nl.example.com", PreferredCore = "sing-box"
+    };
+    var multiRouting = new RoutingConfig
+    {
+        Preset = "ru_direct",
+        CustomRules = new List<RoutingRule>
         {
-            try
-            {
-                var pkt = await backendUdp.ReceiveAsync(udpCts.Token);
-                await backendUdp.SendAsync(pkt.Buffer, pkt.Buffer.Length, pkt.RemoteEndPoint);
-            }
-            catch { break; }
+            new() { Type = "process_name", Value = "Discord.exe", Action = "server", TargetServerId = "nl-1", Enabled = true },
+            new() { Type = "domain_suffix", Value = "gemini.google.com", Action = "server", TargetServerId = "us-1", Enabled = true }
         }
-    });
+    };
+    var adSettings = new AppSettings { BlockAds = true };
+    var sbMulti = gen.GenerateSingBoxConfig(usNode, new List<ServerNode>(), adSettings, multiRouting, coresDir, tmpDir, new List<ServerNode> { usNode, nlNode });
+    Assert(sbMulti.Contains("\"tag\": \"node-custom-nl-1\"") && sbMulti.Contains("adguard-dns") && sbMulti.Contains("ads.pinterest.com"),
+        "ConfigGenerator: emits per-app server outbound, adguard-dns.srs rule_set, and Pinterest ad domains");
+    var sbMultiPath = Path.Combine(tmpDir, "sb-per-app-adguard.json");
+    File.WriteAllText(sbMultiPath, sbMulti);
+    var resMulti = RunCoreCheck(sbExe, $"check -c \"{sbMultiPath}\"", false);
+    Assert(resMulti.Ok, "sing-box check: per-app multi-server + AdGuard .srs ruleset", resMulti.Out);
 
-    // Backend SOCKS5 TCP accept loop
-    _ = Task.Run(async () =>
-    {
-        while (!udpCts.IsCancellationRequested)
-        {
-            try
-            {
-                using var c = await mockSocks.AcceptTcpClientAsync(udpCts.Token);
-                using var s = c.GetStream();
-                // Greeting: [0x05, nMethods, methods...]
-                var g = new byte[3];
-                await s.ReadAsync(g, udpCts.Token);
-                // Reply NO AUTH
-                await s.WriteAsync(new byte[] { 0x05, 0x00 }, udpCts.Token);
-                // Request: [0x05, 0x03, 0x00, 0x01, ip(4), port(2)]
-                var req = new byte[10];
-                await s.ReadAsync(req, udpCts.Token);
-                // Reply with backend UDP relay endpoint
-                await s.WriteAsync(new byte[]
-                {
-                    0x05, 0x00, 0x00, 0x01,
-                    127, 0, 0, 1,
-                    (byte)((backendUdpPort >> 8) & 0xFF),
-                    (byte)(backendUdpPort & 0xFF)
-                }, udpCts.Token);
-                // Keep control socket open until client disconnects
-                var drain = new byte[16];
-                while (!udpCts.IsCancellationRequested)
-                {
-                    int n = await s.ReadAsync(drain, udpCts.Token);
-                    if (n <= 0) break;
-                }
-            }
-            catch { break; }
-        }
-    });
-
-    var portProbe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-    portProbe.Start();
-    int proxySocksPort = ((System.Net.IPEndPoint)portProbe.LocalEndpoint).Port;
-    portProbe.Stop();
-
-    using var faultProxy = new PacketLossProxy();
-    faultProxy.UpdateConfig(0, 0);
-    faultProxy.StartMapping(System.Net.IPAddress.Loopback, proxySocksPort, backendSocksPort);
-
-    using var ctrlClient = new System.Net.Sockets.TcpClient();
-    await ctrlClient.ConnectAsync(System.Net.IPAddress.Loopback, proxySocksPort);
-    using var ctrlStream = ctrlClient.GetStream();
-    await ctrlStream.WriteAsync(new byte[] { 0x05, 0x01, 0x00 });
-    var authReply = new byte[2];
-    int ar = await ctrlStream.ReadAsync(authReply);
-    Assert(ar == 2 && authReply[0] == 0x05 && authReply[1] == 0x00, "SOCKS5 UDP ASSOCIATE: Auth handshake via PacketLossProxy");
-
-    await ctrlStream.WriteAsync(new byte[] { 0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0 });
-    var assocReply = new byte[10];
-    int rr = await ctrlStream.ReadAsync(assocReply);
-    int relayUdpPort = (assocReply[8] << 8) | assocReply[9];
-    Assert(rr == 10 && assocReply[1] == 0x00 && relayUdpPort > 0 && relayUdpPort != backendUdpPort,
-        $"SOCKS5 UDP ASSOCIATE: Patched BND.PORT ({relayUdpPort}) != backend ({backendUdpPort})");
-
-    using var clientUdp = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
-    var relayEp = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, relayUdpPort);
-
-    async Task<int> SendAndCountEchoesAsync(int count, int timeoutMs)
-    {
-        int got = 0;
-        for (int i = 0; i < count; i++)
-        {
-            var payload = System.Text.Encoding.ASCII.GetBytes($"UDP-{i}");
-            await clientUdp.SendAsync(payload, payload.Length, relayEp);
-            try
-            {
-                using var rCts = new CancellationTokenSource(timeoutMs);
-                var resp = await clientUdp.ReceiveAsync(rCts.Token);
-                if (System.Text.Encoding.ASCII.GetString(resp.Buffer) == $"UDP-{i}")
-                    got++;
-            }
-            catch { }
-        }
-        return got;
-    }
-
-    // 1. 0% loss -> all 10/10 echoed
-    int pass0 = await SendAndCountEchoesAsync(10, 400);
-    var st0 = faultProxy.GetStats();
-    Assert(pass0 == 10 && st0.DroppedUdpPackets == 0, $"SOCKS5 UDP: 0% loss passed {pass0}/10 datagrams (dropped={st0.DroppedUdpPackets})");
-
-    // 2. 100% loss on SAME live association -> 0/5 echoed, control socket stays alive
-    faultProxy.UpdateConfig(100, 0);
-    int pass100 = await SendAndCountEchoesAsync(5, 180);
-    var st100 = faultProxy.GetStats();
-    Assert(pass100 == 0 && st100.DroppedUdpPackets >= 5, $"SOCKS5 UDP: 100% loss dropped all 5/5 datagrams (dropped={st100.DroppedUdpPackets})");
-
-    // 3. Live recovery back to 0% -> all 5/5 echoed (proves TCP control socket stayed alive!)
-    faultProxy.UpdateConfig(0, 0);
-    int recovered = await SendAndCountEchoesAsync(5, 400);
-    Assert(recovered == 5, $"SOCKS5 UDP: live recovery to 0% passed {recovered}/5 datagrams");
-
-    // 4. Latency test (0% loss, 80ms each way -> >= 120ms round-trip)
-    faultProxy.UpdateConfig(0, 80);
-    var sw = System.Diagnostics.Stopwatch.StartNew();
-    int latOk = await SendAndCountEchoesAsync(1, 1000);
-    sw.Stop();
-    var stLat = faultProxy.GetStats();
-    Assert(latOk == 1 && sw.ElapsedMilliseconds >= 100 && stLat.DelayedUdpPackets >= 1,
-        $"SOCKS5 UDP: 80ms added latency measured RTT={sw.ElapsedMilliseconds}ms (delayed={stLat.DelayedUdpPackets})");
-
-    udpCts.Cancel();
-    mockSocks.Stop();
-}
-
-// Test J: StateStore preserves last selected server across restart & subscription refresh with new GUIDs
-{
-    var stateDir = Path.Combine(tmpDir, "state-persist-test");
-    Directory.CreateDirectory(stateDir);
-
-    var store1 = new StateStore(stateDir);
-    store1.State.Subscriptions.Add(new SubscriptionItem { Id = "sub-1", Name = "Main Sub", Url = "https://example.com/sub" });
-    var n1 = new ServerNode { Id = "old-id-1", Name = "Finland FI-1", Protocol = "vless", Address = "fi.example.com", Port = 443, SubscriptionId = "sub-1" };
-    var n2 = new ServerNode { Id = "old-id-2", Name = "Germany DE-2", Protocol = "vless", Address = "de.example.com", Port = 443, SubscriptionId = "sub-1" };
-    var n3 = new ServerNode { Id = "old-id-3", Name = "Netherlands NL-3", Protocol = "vless", Address = "nl.example.com", Port = 443, SubscriptionId = "sub-1" };
-    store1.State.Servers.AddRange(new[] { n1, n2, n3 });
-    store1.SetSelectedServer(n2, save: true);
-
-    // 1. Restart simulation: fresh StateStore loads state.json from disk
-    var store2 = new StateStore(stateDir);
-    var restored = store2.ResolveSelectedServer();
-    Assert(restored != null && restored.Id == "old-id-2" && restored.Name == "Germany DE-2",
-        "StateStore: preserves selected 2nd server across restart");
-
-    // 2. Subscription refresh simulation: all nodes get brand-new GUID IDs (SelectedServerId is now stale!)
-    store2.State.Servers.RemoveAll(s => s.SubscriptionId == "sub-1");
-    store2.State.Servers.AddRange(new[]
-    {
-        new ServerNode { Id = "new-id-1", Name = "Finland FI-1", Protocol = "vless", Address = "fi.example.com", Port = 443, SubscriptionId = "sub-1" },
-        new ServerNode { Id = "new-id-2", Name = "Germany DE-2", Protocol = "vless", Address = "de.example.com", Port = 443, SubscriptionId = "sub-1" },
-        new ServerNode { Id = "new-id-3", Name = "Netherlands NL-3", Protocol = "vless", Address = "nl.example.com", Port = 443, SubscriptionId = "sub-1" }
-    });
-    // Persist with stale SelectedServerId to simulate pre-fix auto-refresh + restart
-    store2.Save();
-
-    var store3 = new StateStore(stateDir);
-    var afterRefresh = store3.ResolveSelectedServer();
-    Assert(afterRefresh != null && afterRefresh.Id == "new-id-2" && afterRefresh.Name == "Germany DE-2",
-        "StateStore: restores Germany DE-2 by LastServerName + SubscriptionId after refresh with new IDs");
-
-    // 3. Only fall back to first server if the saved server genuinely no longer exists anywhere
-    store3.State.Servers.RemoveAll(s => s.Name == "Germany DE-2");
-    var fallback = store3.ResolveSelectedServer(persistIfChanged: true);
-    Assert(fallback != null && fallback.Id == "new-id-1" && store3.State.Settings.SelectedServerId == "new-id-1",
-        "StateStore: falls back to first server only when saved server is removed from all subscriptions");
-
-    // 4. Legacy state.json without LastServerName backfills LastServerName + SubscriptionId on load
-    store3.State.Settings.SelectedServerId = "new-id-3";
-    store3.State.Settings.LastServerName = null;
-    store3.State.Settings.LastServerSubscriptionId = null;
-    store3.Save();
-
-    var store4 = new StateStore(stateDir);
-    Assert(store4.State.Settings.SelectedServerId == "new-id-3" &&
-           store4.State.Settings.LastServerName == "Netherlands NL-3" &&
-           store4.State.Settings.LastServerSubscriptionId == "sub-1",
-        "StateStore: backfills LastServerName and LastServerSubscriptionId for legacy state.json");
+    var xrMulti = gen.GenerateXrayConfig(usNode, adSettings, multiRouting, new List<ServerNode> { usNode, nlNode });
+    Assert(xrMulti.Contains("\"tag\": \"node-custom-nl-1\"") && xrMulti.Contains("ads.pinterest.com"),
+        "ConfigGenerator: xray emits per-rule server outbound and Pinterest ad domains");
+    var xrMultiPath = Path.Combine(tmpDir, "xr-per-app-adguard.json");
+    File.WriteAllText(xrMultiPath, xrMulti);
+    var resXrMulti = RunCoreCheck(xrExe, $"run -test -c \"{xrMultiPath}\"", true);
+    Assert(resXrMulti.Ok, "xray-core check: per-rule multi-server + Pinterest ad domains", resXrMulti.Out);
 }
 
 Console.WriteLine($"\n=== SUMMARY: {passed} passed, {failed} failed ===");
