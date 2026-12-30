@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
-using Microsoft.Win32;
 using Skif.Bridge;
 using Skif.Models;
 using Skif.Services;
@@ -46,7 +45,7 @@ public sealed class MainForm : Form
         Size = new Size(960, 640);
         MinimumSize = new Size(760, 520);
         StartPosition = FormStartPosition.CenterScreen;
-        bool initialDark = _store.State.Settings.Theme == "dark";
+        bool initialDark = _store.State.Settings.Theme != "light";
         var initialBg = initialDark ? Color.FromArgb(17, 22, 28) : Color.FromArgb(246, 247, 249);
         BackColor = initialBg;
 
@@ -56,10 +55,7 @@ public sealed class MainForm : Form
             _core,
             SendEventToWeb,
             HandleRestartAsAdmin,
-            HandleApplyUpdate,
-            ApplyNativeTheme,
-            HandleExportBackup,
-            HandleImportBackup);
+            ApplyNativeTheme);
 
         _webView = new WebView2
         {
@@ -102,10 +98,6 @@ public sealed class MainForm : Form
         _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowWindowEventName);
         StartShowWindowListener();
 
-        // Auto-reconnect after PC wakes from sleep + restore proxy on Windows shutdown
-        SystemEvents.PowerModeChanged += OnPowerModeChanged;
-        SystemEvents.SessionEnding += OnSessionEnding;
-
         _core.StatusChanged += status =>
         {
             if (IsHandleCreated)
@@ -127,9 +119,7 @@ public sealed class MainForm : Form
             }
             if (_store.State.Settings.AutoConnectOnLaunch && _store.State.Servers.Count > 0)
             {
-                var lastNode = _store.ResolveSelectedServer(persistIfChanged: true);
-                if (lastNode != null)
-                    _ = _core.ConnectAsync(lastNode.Id);
+                _ = _core.ConnectAsync(_store.State.Settings.SelectedServerId);
             }
         };
 
@@ -143,8 +133,6 @@ public sealed class MainForm : Form
                 return;
             }
 
-            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
-            SystemEvents.SessionEnding -= OnSessionEnding;
             _ipcCts.Cancel();
             try { _showWindowEvent.Set(); } catch { }
             _showWindowEvent.Dispose();
@@ -225,10 +213,7 @@ public sealed class MainForm : Form
         if (_core.Status.State == "connected" || _core.Status.State == "connecting")
             await _core.DisconnectAsync();
         else
-        {
-            var lastNode = _store.ResolveSelectedServer(persistIfChanged: true);
-            await _core.ConnectAsync(lastNode?.Id);
-        }
+            await _core.ConnectAsync(_store.State.Settings.SelectedServerId);
     }
 
     private async Task AutoRefreshDueSubscriptionsAsync()
@@ -244,19 +229,31 @@ public sealed class MainForm : Form
                     if (res.Nodes.Count > 0)
                     {
                         var prevSelected = _store.State.Servers.FirstOrDefault(s => s.Id == _store.State.Settings.SelectedServerId);
-                        if (prevSelected != null)
-                        {
-                            _store.State.Settings.LastServerName = prevSelected.Name;
-                            _store.State.Settings.LastServerSubscriptionId = prevSelected.SubscriptionId;
-                        }
+                        var folderByName = _store.State.Servers
+                            .Where(s => s.SubscriptionId == sub.Id && !string.IsNullOrWhiteSpace(s.FolderId))
+                            .GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(g => g.Key, g => g.First().FolderId, StringComparer.OrdinalIgnoreCase);
 
                         _store.State.Servers.RemoveAll(s => s.SubscriptionId == sub.Id);
+                        foreach (var n in res.Nodes)
+                        {
+                            if (folderByName.TryGetValue(n.Name, out var savedFolderId))
+                                n.FolderId = savedFolderId;
+                        }
                         _store.State.Servers.AddRange(res.Nodes);
 
-                        // Re-bind SelectedServerId to the refreshed node matching LastServerName + SubscriptionId
-                        // so restarts / auto-connect never silently fall back to the first server in the list!
-                        _store.ResolveSelectedServer(persistIfChanged: false);
+                        if (prevSelected != null && prevSelected.SubscriptionId == sub.Id)
+                        {
+                            var match = res.Nodes.FirstOrDefault(n => n.Name == prevSelected.Name) ?? res.Nodes[0];
+                            _store.State.Settings.SelectedServerId = match.Id;
+                        }
+                        else if (!_store.State.Servers.Any(s => s.Id == _store.State.Settings.SelectedServerId))
+                        {
+                            _store.State.Settings.SelectedServerId = _store.State.Servers.FirstOrDefault()?.Id;
+                        }
 
+                        if (!string.IsNullOrWhiteSpace(res.Title))
+                            sub.Name = res.Title;
                         sub.UploadBytes = res.Upload;
                         sub.DownloadBytes = res.Download;
                         sub.TotalBytes = res.Total;
@@ -275,10 +272,18 @@ public sealed class MainForm : Form
 
     private void ApplyNativeTheme(string theme)
     {
-        bool isDark = theme == "dark";
+        bool isDark = theme != "light";
         void Apply()
         {
-            var bg = isDark ? Color.FromArgb(17, 22, 28) : Color.FromArgb(246, 247, 249);
+            var bg = theme switch
+            {
+                "light" => Color.FromArgb(246, 247, 249),
+                "everforest" => Color.FromArgb(30, 35, 38),
+                "emerald" => Color.FromArgb(17, 22, 20),
+                "graphite" => Color.FromArgb(21, 21, 23),
+                "kanagawa" => Color.FromArgb(22, 22, 29),
+                _ => Color.FromArgb(17, 22, 28)
+            };
             BackColor = bg;
             _webView.DefaultBackgroundColor = bg;
             if (IsHandleCreated)
@@ -289,70 +294,6 @@ public sealed class MainForm : Form
             BeginInvoke(Apply);
         else
             Apply();
-    }
-
-    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
-    {
-        if (e.Mode == PowerModes.Resume && _core.Status.State == "connected")
-        {
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(2500);
-                if (_core.Status.State == "connected")
-                {
-                    var lastNode = _store.ResolveSelectedServer(persistIfChanged: true);
-                    await _core.ConnectAsync(lastNode?.Id);
-                }
-            });
-        }
-    }
-
-    private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
-    {
-        try { _store.Save(); } catch { }
-        _sysProxy.Restore();
-    }
-
-    private bool HandleExportBackup(string json)
-    {
-        bool saved = false;
-        void ShowDialog()
-        {
-            using var dlg = new SaveFileDialog
-            {
-                Title = "Экспорт резервной копии Skif",
-                Filter = "Skif Backup (*.json)|*.json",
-                FileName = $"skif-backup-{DateTime.Now:yyyy-MM-dd}.json"
-            };
-            if (dlg.ShowDialog(this) == DialogResult.OK)
-            {
-                File.WriteAllText(dlg.FileName, json);
-                saved = true;
-            }
-        }
-        if (InvokeRequired) Invoke(ShowDialog);
-        else ShowDialog();
-        return saved;
-    }
-
-    private string? HandleImportBackup()
-    {
-        string? content = null;
-        void ShowDialog()
-        {
-            using var dlg = new OpenFileDialog
-            {
-                Title = "Импорт резервной копии Skif",
-                Filter = "Skif Backup (*.json)|*.json"
-            };
-            if (dlg.ShowDialog(this) == DialogResult.OK)
-            {
-                content = File.ReadAllText(dlg.FileName);
-            }
-        }
-        if (InvokeRequired) Invoke(ShowDialog);
-        else ShowDialog();
-        return content;
     }
 
     private void StartShowWindowListener()
@@ -409,34 +350,6 @@ public sealed class MainForm : Form
             else
             {
                 _isReallyExiting = false;
-            }
-        });
-    }
-
-    private void HandleApplyUpdate()
-    {
-        _ = Task.Run(async () =>
-        {
-            var updater = new UpdateService(_store.RuntimeDirectory);
-            try
-            {
-                bool launched = await updater.LaunchUpdaterAndExitAsync(Environment.ProcessId);
-                if (launched)
-                {
-                    BeginInvoke(() =>
-                    {
-                        _isReallyExiting = true;
-                        try { _store.Save(); } catch { }
-                        _core.Dispose();
-                        _sysProxy.Restore();
-                        _trayIcon.Visible = false;
-                        Application.Exit();
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                BeginInvoke(() => MessageBox.Show(this, $"Не удалось скачать обновление: {ex.Message}", "Skif — Обновление", MessageBoxButtons.OK, MessageBoxIcon.Warning));
             }
         });
     }
