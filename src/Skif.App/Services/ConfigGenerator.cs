@@ -31,7 +31,6 @@ public sealed class ConfigGenerator
         RoutingConfig routing,
         string coresDir,
         string runtimeDir,
-        int faultTestSocksPort = 0,
         List<ServerNode>? allServers = null)
     {
         if (primaryNode.Protocol == "raw_singbox" && !string.IsNullOrWhiteSpace(primaryNode.RawJson))
@@ -48,10 +47,8 @@ public sealed class ConfigGenerator
             ["timestamp"] = true
         };
 
-        // DNS (sing-box 1.12+ typed server format, with optional AdGuard DNS + local adblock)
-        root["dns"] = BuildSingBoxDns(settings, routing, coresDir);
-
-        var listenAddr = settings.AllowLan ? "0.0.0.0" : "127.0.0.1";
+        // DNS (sing-box 1.12+ typed server format)
+        root["dns"] = BuildSingBoxDns(settings, routing);
 
         // Inbounds
         var inbounds = new JsonArray
@@ -60,7 +57,7 @@ public sealed class ConfigGenerator
             {
                 ["type"] = "mixed",
                 ["tag"] = "mixed-in",
-                ["listen"] = listenAddr,
+                ["listen"] = "127.0.0.1",
                 ["listen_port"] = settings.HttpPort
             }
         };
@@ -71,7 +68,7 @@ public sealed class ConfigGenerator
             {
                 ["type"] = "socks",
                 ["tag"] = "socks-in",
-                ["listen"] = listenAddr,
+                ["listen"] = "127.0.0.1",
                 ["listen_port"] = settings.SocksPort
             });
         }
@@ -84,7 +81,7 @@ public sealed class ConfigGenerator
                 ["tag"] = "tun-in",
                 ["interface_name"] = "skif-tun",
                 ["address"] = new JsonArray("172.19.0.1/30"),
-                ["mtu"] = 1500,
+                ["mtu"] = Math.Clamp(settings.TunMtu > 0 ? settings.TunMtu : 1400, 1280, 1500),
                 ["auto_route"] = true,
                 ["strict_route"] = true,
                 ["stack"] = "mixed"
@@ -108,16 +105,81 @@ public sealed class ConfigGenerator
             outbounds.Add(BuildSingBoxOutbound(primaryNode, primaryTag));
         }
 
-        // ALWAYS route "proxy" strictly to the user's chosen primary node!
-        // Never silently override the chosen country (e.g. USA -> Europe) via urltest.
-        // Dead-node AutoFailover is handled safely by CoreManager's watchdog instead.
-        outbounds.Insert(0, new JsonObject
+        var failoverTags = new List<string> { primaryTag };
+        if (settings.AutoFailover && failoverPeers.Count > 0)
         {
-            ["type"] = "selector",
-            ["tag"] = "proxy",
-            ["outbounds"] = new JsonArray(primaryTag),
-            ["default"] = primaryTag
-        });
+            var primaryKey = ExtractCountryKey(primaryNode.Name);
+            var isAutoNode = primaryKey == "auto" ||
+                             (primaryNode.Name ?? "").Contains("АВТО", StringComparison.OrdinalIgnoreCase) ||
+                             (primaryNode.Name ?? "").Contains("AUTO", StringComparison.OrdinalIgnoreCase);
+
+            int idx = 1;
+            foreach (var peer in failoverPeers)
+            {
+                if (failoverTags.Count >= 9) break;
+                if (peer.Id == primaryNode.Id) continue;
+                if (peer.Protocol is "raw_xray" or "raw_singbox" or "wireguard") continue;
+                if (peer.Network is "xhttp" or "splithttp" or "kcp") continue;
+                if (!isAutoNode)
+                {
+                    var peerKey = ExtractCountryKey(peer.Name);
+                    if (string.IsNullOrEmpty(primaryKey) || !string.Equals(peerKey, primaryKey, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+                var tag = $"node-peer-{idx++}";
+                outbounds.Add(BuildSingBoxOutbound(peer, tag));
+                failoverTags.Add(tag);
+            }
+        }
+
+        if (settings.AutoFailover && failoverTags.Count > 1 && !primaryIsWg)
+        {
+            var urltestOutbounds = new JsonArray();
+            foreach (var t in failoverTags) urltestOutbounds.Add(t);
+
+            outbounds.Insert(0, new JsonObject
+            {
+                ["type"] = "urltest",
+                ["tag"] = "proxy",
+                ["outbounds"] = urltestOutbounds,
+                ["url"] = string.IsNullOrWhiteSpace(settings.UrlTestTarget)
+                    ? "http://cp.cloudflare.com/generate_204"
+                    : settings.UrlTestTarget,
+                ["interval"] = $"{Math.Clamp(settings.FailoverIntervalSec, 30, 3600)}s",
+                ["tolerance"] = 50,
+                ["interrupt_exist_connections"] = false
+            });
+        }
+        else
+        {
+            // Wrap primary in a single selector tag "proxy" for uniform routing
+            outbounds.Insert(0, new JsonObject
+            {
+                ["type"] = "selector",
+                ["tag"] = "proxy",
+                ["outbounds"] = new JsonArray(primaryTag),
+                ["default"] = primaryTag
+            });
+        }
+
+        var customOutboundTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var serverPool = allServers ?? failoverPeers;
+        foreach (var r in routing.CustomRules.Where(x => x.Enabled && x.Action == "server" && !string.IsNullOrWhiteSpace(x.TargetServerId)))
+        {
+            var sid = r.TargetServerId!;
+            if (customOutboundTags.ContainsKey(sid)) continue;
+            if (sid == primaryNode.Id)
+            {
+                customOutboundTags[sid] = primaryTag;
+                continue;
+            }
+            var target = serverPool.FirstOrDefault(s => s.Id == sid);
+            if (target == null || target.Protocol is "raw_xray" or "raw_singbox" or "wireguard") continue;
+            if (target.Network is "xhttp" or "splithttp" or "kcp") continue;
+            var tag = $"node-custom-{target.Id}";
+            outbounds.Add(BuildSingBoxOutbound(target, tag));
+            customOutboundTags[sid] = tag;
+        }
 
         outbounds.Add(new JsonObject
         {
@@ -125,58 +187,12 @@ public sealed class ConfigGenerator
             ["tag"] = "direct"
         });
 
-        // Multi-server routing: emit extra outbounds/endpoints for any specific TargetServerId used in enabled rules.
-        var ruleTargetTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (allServers != null && allServers.Count > 0)
-        {
-            var requestedIds = routing.CustomRules
-                .Where(r => r.Enabled && r.Action == "proxy" && !string.IsNullOrWhiteSpace(r.TargetServerId))
-                .Select(r => r.TargetServerId!)
-                .Distinct(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var targetId in requestedIds)
-            {
-                if (string.Equals(targetId, primaryNode.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    ruleTargetTags[targetId] = "proxy";
-                    continue;
-                }
-
-                var targetNode = allServers.FirstOrDefault(s => s.Id == targetId);
-                if (targetNode == null) continue;
-                if (targetNode.Protocol is "raw_xray" or "raw_singbox") continue;
-                if (targetNode.Network is "xhttp" or "splithttp" or "kcp") continue;
-
-                var extraTag = $"node-{targetNode.Id}";
-                if (targetNode.Protocol == "wireguard")
-                    endpoints.Add(BuildSingBoxWireGuardEndpoint(targetNode, extraTag));
-                else
-                    outbounds.Add(BuildSingBoxOutbound(targetNode, extraTag));
-
-                ruleTargetTags[targetId] = extraTag;
-            }
-        }
-
-        bool hasFaultApps = settings.NetworkMode == "tun"
-            && faultTestSocksPort > 0
-            && settings.PacketLossApps.Any(a => !string.IsNullOrWhiteSpace(a));
-        if (hasFaultApps)
-        {
-            outbounds.Add(new JsonObject
-            {
-                ["type"] = "socks",
-                ["tag"] = "fault-test",
-                ["server"] = "127.0.0.1",
-                ["server_port"] = faultTestSocksPort
-            });
-        }
-
         root["outbounds"] = outbounds;
         if (endpoints.Count > 0)
             root["endpoints"] = endpoints;
 
-        // Route (with AdGuard + presets + custom rules + optional multi-server targets + per-app fault-test)
-        root["route"] = BuildSingBoxRoute(settings, routing, coresDir, "proxy", hasFaultApps, ruleTargetTags);
+        // Route
+        root["route"] = BuildSingBoxRoute(routing, coresDir, "proxy", settings.BlockAds, customOutboundTags);
 
         // Experimental (Clash API for live speed + connections monitor)
         root["experimental"] = new JsonObject
@@ -195,114 +211,27 @@ public sealed class ConfigGenerator
         return root.ToJsonString(WriteOpts);
     }
 
-    /// <summary>
-    /// Builds a sing-box WinTUN bridge config that forwards traffic to a local xray-core SOCKS5 inbound,
-    /// enabling full WinTUN + AdGuard + live speed telemetry for Xray-only (xhttp / raw_xray) servers.
-    /// </summary>
-    public string GenerateSingBoxTunBridgeConfig(
-        int xraySocksPort,
-        AppSettings settings,
-        RoutingConfig routing,
-        string coresDir,
-        string runtimeDir,
-        int faultTestSocksPort = 0)
-    {
-        var listenAddr = settings.AllowLan ? "0.0.0.0" : "127.0.0.1";
-        var inbounds = new JsonArray
-        {
-            new JsonObject
-            {
-                ["type"] = "mixed",
-                ["tag"] = "mixed-in",
-                ["listen"] = listenAddr,
-                ["listen_port"] = settings.HttpPort
-            },
-            new JsonObject
-            {
-                ["type"] = "socks",
-                ["tag"] = "socks-in",
-                ["listen"] = listenAddr,
-                ["listen_port"] = settings.SocksPort
-            },
-            new JsonObject
-            {
-                ["type"] = "tun",
-                ["tag"] = "tun-in",
-                ["interface_name"] = "skif-tun",
-                ["address"] = new JsonArray("172.19.0.1/30"),
-                ["mtu"] = 1500,
-                ["auto_route"] = true,
-                ["strict_route"] = true,
-                ["stack"] = "mixed"
-            }
-        };
-
-        var outbounds = new JsonArray
-        {
-            new JsonObject
-            {
-                ["type"] = "socks",
-                ["tag"] = "proxy",
-                ["server"] = "127.0.0.1",
-                ["server_port"] = xraySocksPort
-            },
-            new JsonObject
-            {
-                ["type"] = "direct",
-                ["tag"] = "direct"
-            }
-        };
-
-        bool hasFaultApps = settings.NetworkMode == "tun"
-            && faultTestSocksPort > 0
-            && settings.PacketLossApps.Any(a => !string.IsNullOrWhiteSpace(a));
-        if (hasFaultApps)
-        {
-            outbounds.Add(new JsonObject
-            {
-                ["type"] = "socks",
-                ["tag"] = "fault-test",
-                ["server"] = "127.0.0.1",
-                ["server_port"] = faultTestSocksPort
-            });
-        }
-
-        var root = new JsonObject
-        {
-            ["log"] = new JsonObject { ["level"] = "info", ["timestamp"] = true },
-            ["dns"] = BuildSingBoxDns(settings, routing, coresDir),
-            ["inbounds"] = inbounds,
-            ["outbounds"] = outbounds,
-            ["route"] = BuildSingBoxRoute(settings, routing, coresDir, "proxy", hasFaultApps),
-            ["experimental"] = new JsonObject
-            {
-                ["clash_api"] = new JsonObject
-                {
-                    ["external_controller"] = $"127.0.0.1:{settings.ClashApiPort}"
-                },
-                ["cache_file"] = new JsonObject
-                {
-                    ["enabled"] = true,
-                    ["path"] = Path.Combine(runtimeDir, "singbox-cache.db")
-                }
-            }
-        };
-
-        return root.ToJsonString(WriteOpts);
-    }
-
-    private JsonObject BuildSingBoxDns(AppSettings settings, RoutingConfig routing, string coresDir)
+    private JsonObject BuildSingBoxDns(AppSettings settings, RoutingConfig routing)
     {
         var servers = new JsonArray();
 
-        // Remote DoH server routed via proxy (AdGuard DNS when AdGuard is enabled)
-        var effectiveRemoteDns = settings.AdGuardMode switch
+        // Predefined bootstrap hosts to avoid DNS deadlock or TSPU poisoning on DoH domains
+        servers.Add(new JsonObject
         {
-            "family" => "https://family.adguard-dns.com/dns-query",
-            "standard" => "https://dns.adguard-dns.com/dns-query",
-            _ => settings.RemoteDns
-        };
-        var dohUri = TryParseUri(effectiveRemoteDns, "https://1.1.1.1/dns-query");
+            ["type"] = "hosts",
+            ["tag"] = "dns-hosts",
+            ["predefined"] = new JsonObject
+            {
+                ["dns.msftncsi.com"] = "131.107.255.255",
+                ["dns.adguard-dns.com"] = new JsonArray("94.140.14.14", "94.140.15.15"),
+                ["dns.google"] = new JsonArray("8.8.8.8", "8.8.4.4"),
+                ["cloudflare-dns.com"] = new JsonArray("1.1.1.1", "1.0.0.1"),
+                ["dns.quad9.net"] = new JsonArray("9.9.9.9", "149.112.112.112")
+            }
+        });
+
+        // Remote DoH server routed via proxy
+        var dohUri = TryParseUri(settings.RemoteDns, "https://1.1.1.1/dns-query");
         var remoteServer = new JsonObject
         {
             ["type"] = "https",
@@ -314,7 +243,7 @@ public sealed class ConfigGenerator
         };
         if (!System.Net.IPAddress.TryParse(dohUri.Host, out _))
         {
-            remoteServer["domain_resolver"] = "dns-direct";
+            remoteServer["domain_resolver"] = "dns-hosts";
         }
         servers.Add(remoteServer);
 
@@ -334,49 +263,40 @@ public sealed class ConfigGenerator
             ["tag"] = "dns-local"
         });
 
-        var dnsRules = new JsonArray();
-
-        // Built-in AdGuard DNS-level blocking (with user whitelist first)
-        if (settings.AdGuardMode is "standard" or "family")
+        var dnsRules = new JsonArray
         {
-            var whitelist = (settings.AdGuardWhitelist ?? new List<string>())
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .Select(w => w.Trim().TrimStart('.'))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            if (whitelist.Count > 0)
+            new JsonObject
             {
-                var wlArr = new JsonArray();
-                foreach (var w in whitelist) wlArr.Add(w);
-                dnsRules.Add(new JsonObject
-                {
-                    ["domain_suffix"] = wlArr,
-                    ["server"] = "dns-remote"
-                });
+                ["domain"] = new JsonArray(
+                    "dns.msftncsi.com",
+                    "dns.adguard-dns.com",
+                    "dns.google",
+                    "cloudflare-dns.com",
+                    "dns.quad9.net"),
+                ["server"] = "dns-hosts"
             }
+        };
 
-            var rsDir = Path.Combine(coresDir, "rulesets");
-            var adRuleSetTags = new JsonArray();
-            if (File.Exists(Path.Combine(rsDir, "adguard-dns.srs"))) adRuleSetTags.Add("adguard-dns");
-            if (File.Exists(Path.Combine(rsDir, "geosite-category-ads-all.srs"))) adRuleSetTags.Add("geosite-ads");
-
-            if (adRuleSetTags.Count > 0)
+        // Ensure user-defined direct domains resolve via direct DNS even with FakeIP enabled
+        var directSuffixes = new JsonArray();
+        foreach (var r in routing.CustomRules.Where(x => x.Enabled && x.Action == "direct" && x.Type == "domain_suffix" && !string.IsNullOrWhiteSpace(x.Value)))
+        {
+            directSuffixes.Add(r.Value.Trim());
+        }
+        if (directSuffixes.Count > 0)
+        {
+            dnsRules.Add(new JsonObject
             {
-                dnsRules.Add(new JsonObject
-                {
-                    ["rule_set"] = adRuleSetTags,
-                    ["action"] = "predefined",
-                    ["rcode"] = "NXDOMAIN"
-                });
-            }
+                ["domain_suffix"] = directSuffixes,
+                ["server"] = "dns-direct"
+            });
         }
 
         if (routing.Preset == "ru_direct")
         {
             dnsRules.Add(new JsonObject
             {
-                ["domain_suffix"] = new JsonArray(".ru", ".su", ".xn--p1ai"),
+                ["domain_suffix"] = new JsonArray(".ru", ".su", ".xn--p1ai", ".by"),
                 ["server"] = "dns-direct"
             });
         }
@@ -406,12 +326,11 @@ public sealed class ConfigGenerator
     }
 
     private JsonObject BuildSingBoxRoute(
-        AppSettings settings,
         RoutingConfig routing,
         string coresDir,
         string proxyTag,
-        bool hasFaultApps = false,
-        Dictionary<string, string>? ruleTargetTags = null)
+        bool blockAds = false,
+        Dictionary<string, string>? customOutboundTags = null)
     {
         var rules = new JsonArray
         {
@@ -420,37 +339,40 @@ public sealed class ConfigGenerator
             new JsonObject { ["ip_is_private"] = true, ["outbound"] = "direct" }
         };
 
-        if (hasFaultApps)
-        {
-            var procArr = new JsonArray();
-            foreach (var app in settings.PacketLossApps
-                .Where(a => !string.IsNullOrWhiteSpace(a))
-                .Select(a => a.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                procArr.Add(app);
-            }
-            if (procArr.Count > 0)
-            {
-                // Proxy-less per-app fault injection: ONLY traffic arriving from WinTUN (tun-in)
-                // for selected .exe processes is diverted to the local fault-test SOCKS outbound.
-                // Return traffic enters via socks-in and skips this rule (zero loop).
-                rules.Add(new JsonObject
-                {
-                    ["inbound"] = new JsonArray("tun-in"),
-                    ["process_name"] = procArr,
-                    ["outbound"] = "fault-test"
-                });
-            }
-        }
-
         var ruleSets = new JsonArray();
         var rsDir = Path.Combine(coresDir, "rulesets");
+
+        if (blockAds)
+        {
+            var adSrsPath = AdGuardRuleSetService.GetRuleSetPath(coresDir);
+            if (File.Exists(adSrsPath))
+            {
+                ruleSets.Add(new JsonObject
+                {
+                    ["type"] = "local",
+                    ["tag"] = "adguard-dns",
+                    ["format"] = "binary",
+                    ["path"] = adSrsPath
+                });
+                rules.Add(new JsonObject
+                {
+                    ["rule_set"] = "adguard-dns",
+                    ["action"] = "reject"
+                });
+            }
+
+            var adArr = new JsonArray();
+            foreach (var d in AdGuardRuleSetService.FallbackAdDomains) adArr.Add(d);
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = adArr,
+                ["action"] = "reject"
+            });
+        }
+
         var geoipRu = Path.Combine(rsDir, "geoip-ru.srs");
         var geositeRu = Path.Combine(rsDir, "geosite-category-ru.srs");
         var geositePrivate = Path.Combine(rsDir, "geosite-private.srs");
-        var adguardSrs = Path.Combine(rsDir, "adguard-dns.srs");
-        var geositeAds = Path.Combine(rsDir, "geosite-category-ads-all.srs");
 
         if (File.Exists(geositePrivate))
         {
@@ -466,59 +388,6 @@ public sealed class ConfigGenerator
                 ["rule_set"] = "geosite-private",
                 ["outbound"] = "direct"
             });
-        }
-
-        // Built-in AdGuard route-level blocking (respecting user whitelist first)
-        if (settings.AdGuardMode is "standard" or "family")
-        {
-            var whitelist = (settings.AdGuardWhitelist ?? new List<string>())
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .Select(w => w.Trim().TrimStart('.'))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            if (whitelist.Count > 0)
-            {
-                var wlArr = new JsonArray();
-                foreach (var w in whitelist) wlArr.Add(w);
-                rules.Add(new JsonObject
-                {
-                    ["domain_suffix"] = wlArr,
-                    ["outbound"] = routing.Preset == "selected_only" ? "direct" : proxyTag
-                });
-            }
-
-            var adTags = new JsonArray();
-            if (File.Exists(adguardSrs))
-            {
-                ruleSets.Add(new JsonObject
-                {
-                    ["type"] = "local",
-                    ["tag"] = "adguard-dns",
-                    ["format"] = "binary",
-                    ["path"] = adguardSrs
-                });
-                adTags.Add("adguard-dns");
-            }
-            if (File.Exists(geositeAds))
-            {
-                ruleSets.Add(new JsonObject
-                {
-                    ["type"] = "local",
-                    ["tag"] = "geosite-ads",
-                    ["format"] = "binary",
-                    ["path"] = geositeAds
-                });
-                adTags.Add("geosite-ads");
-            }
-            if (adTags.Count > 0)
-            {
-                rules.Add(new JsonObject
-                {
-                    ["rule_set"] = adTags,
-                    ["action"] = "reject"
-                });
-            }
         }
 
         // Custom rules always take highest priority over presets
@@ -545,15 +414,18 @@ public sealed class ConfigGenerator
             }
 
             if (r.Action == "block")
+            {
                 ruleObj["action"] = "reject";
-            else if (r.Action == "direct")
-                ruleObj["outbound"] = "direct";
-            else if (!string.IsNullOrWhiteSpace(r.TargetServerId) &&
-                     ruleTargetTags != null &&
-                     ruleTargetTags.TryGetValue(r.TargetServerId, out var customTag))
+            }
+            else if (r.Action == "server" && !string.IsNullOrWhiteSpace(r.TargetServerId) &&
+                     customOutboundTags != null && customOutboundTags.TryGetValue(r.TargetServerId, out var customTag))
+            {
                 ruleObj["outbound"] = customTag;
+            }
             else
-                ruleObj["outbound"] = proxyTag;
+            {
+                ruleObj["outbound"] = r.Action == "direct" ? "direct" : proxyTag;
+            }
 
             rules.Add(ruleObj);
         }
@@ -869,7 +741,7 @@ public sealed class ConfigGenerator
                 ["tag"] = "tun-in",
                 ["interface_name"] = "skif-tun",
                 ["address"] = new JsonArray("172.19.0.1/30"),
-                ["mtu"] = 1500,
+                ["mtu"] = Math.Clamp(settings.TunMtu > 0 ? settings.TunMtu : 1400, 1280, 1500),
                 ["auto_route"] = true,
                 ["strict_route"] = true,
                 ["stack"] = "mixed"
@@ -878,8 +750,8 @@ public sealed class ConfigGenerator
         root["inbounds"] = inbounds;
 
         // Inject our routing rules so raw JSON never breaks split tunneling
-        root["route"] = BuildSingBoxRoute(settings, routing, coresDir, proxyTag);
-        root["dns"] ??= BuildSingBoxDns(settings, routing, coresDir);
+        root["route"] = BuildSingBoxRoute(routing, coresDir, proxyTag, settings.BlockAds);
+        root["dns"] ??= BuildSingBoxDns(settings, routing);
         root["experimental"] = new JsonObject
         {
             ["clash_api"] = new JsonObject
@@ -896,34 +768,98 @@ public sealed class ConfigGenerator
         return root.ToJsonString(WriteOpts);
     }
 
-    public string GenerateXrayConfig(ServerNode node, AppSettings settings, RoutingConfig routing)
+    public string GenerateXrayConfig(ServerNode node, AppSettings settings, RoutingConfig routing, List<ServerNode>? allServers = null)
     {
         if (node.Protocol == "raw_xray" && !string.IsNullOrWhiteSpace(node.RawJson))
         {
             return GenerateInjectedRawXray(node.RawJson, settings, routing);
         }
 
+        var outbounds = BuildXrayOutbounds(node, settings);
+        var customOutboundTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (allServers != null)
+        {
+            foreach (var r in routing.CustomRules.Where(x => x.Enabled && x.Action == "server" && !string.IsNullOrWhiteSpace(x.TargetServerId)))
+            {
+                var sid = r.TargetServerId!;
+                if (customOutboundTags.ContainsKey(sid)) continue;
+                if (sid == node.Id) { customOutboundTags[sid] = "proxy"; continue; }
+                var target = allServers.FirstOrDefault(s => s.Id == sid);
+                if (target == null || target.Protocol is "raw_xray" or "raw_singbox" or "wireguard" or "hysteria2" or "tuic") continue;
+                var tag = $"node-custom-{target.Id}";
+                var targetOutbounds = BuildXrayOutbounds(target, new AppSettings { DpiBypassFragment = false });
+                if (targetOutbounds.FirstOrDefault() is JsonObject ob)
+                {
+                    ob["tag"] = tag;
+                    outbounds.Insert(1, ob.DeepClone());
+                    customOutboundTags[sid] = tag;
+                }
+            }
+        }
+
         var root = new JsonObject
         {
             ["log"] = new JsonObject { ["loglevel"] = "warning" },
+            ["dns"] = BuildXrayDns(settings, routing),
+            ["policy"] = new JsonObject
+            {
+                ["levels"] = new JsonObject
+                {
+                    ["0"] = new JsonObject
+                    {
+                        ["handshake"] = 4,
+                        ["connIdle"] = 300,
+                        ["uplinkOnly"] = 0,
+                        ["downlinkOnly"] = 2
+                    }
+                }
+            },
             ["inbounds"] = BuildXrayInbounds(settings),
-            ["outbounds"] = BuildXrayOutbounds(node, settings),
-            ["routing"] = BuildXrayRouting(settings, routing, "proxy")
+            ["outbounds"] = outbounds,
+            ["routing"] = BuildXrayRouting(routing, "proxy", settings.BlockAds, customOutboundTags)
         };
 
         return root.ToJsonString(WriteOpts);
     }
 
+    private static JsonObject BuildXrayDns(AppSettings settings, RoutingConfig routing)
+    {
+        var directIp = string.IsNullOrWhiteSpace(settings.DirectDns) ? "77.88.8.8" : settings.DirectDns.Trim();
+        var remote = string.IsNullOrWhiteSpace(settings.RemoteDns) ? "https://1.1.1.1/dns-query" : settings.RemoteDns.Trim();
+        var bootstrapRemote = remote.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? "https+local://" + remote["https://".Length..]
+            : remote;
+
+        var servers = new JsonArray();
+        if (routing.Preset == "ru_direct")
+        {
+            servers.Add(new JsonObject
+            {
+                ["address"] = directIp,
+                ["domains"] = new JsonArray("geosite:category-ru", "domain:ru", "domain:su", "domain:xn--p1ai", "domain:by"),
+                ["skipFallback"] = true
+            });
+        }
+        servers.Add(bootstrapRemote);
+        servers.Add("8.8.8.8");
+        servers.Add("1.1.1.1");
+
+        return new JsonObject
+        {
+            ["queryStrategy"] = "UseIPv4",
+            ["servers"] = servers
+        };
+    }
+
     private static JsonArray BuildXrayInbounds(AppSettings settings)
     {
-        var listenAddr = settings.AllowLan ? "0.0.0.0" : "127.0.0.1";
         return new JsonArray
         {
             new JsonObject
             {
                 ["tag"] = "socks-in",
                 ["port"] = settings.SocksPort,
-                ["listen"] = listenAddr,
+                ["listen"] = "127.0.0.1",
                 ["protocol"] = "socks",
                 ["settings"] = new JsonObject { ["udp"] = true },
                 ["sniffing"] = new JsonObject
@@ -936,7 +872,7 @@ public sealed class ConfigGenerator
             {
                 ["tag"] = "http-in",
                 ["port"] = settings.HttpPort,
-                ["listen"] = listenAddr,
+                ["listen"] = "127.0.0.1",
                 ["protocol"] = "http",
                 ["sniffing"] = new JsonObject
                 {
@@ -1103,7 +1039,11 @@ public sealed class ConfigGenerator
         return list;
     }
 
-    private static JsonObject BuildXrayRouting(AppSettings settings, RoutingConfig routing, string proxyTag)
+    private static JsonObject BuildXrayRouting(
+        RoutingConfig routing,
+        string proxyTag,
+        bool blockAds = false,
+        Dictionary<string, string>? customOutboundTags = null)
     {
         var rules = new JsonArray
         {
@@ -1115,29 +1055,14 @@ public sealed class ConfigGenerator
             }
         };
 
-        // Built-in AdGuard ad-blocking for Xray (whitelist takes priority)
-        if (settings.AdGuardMode is "standard" or "family")
+        if (blockAds)
         {
-            var wl = (settings.AdGuardWhitelist ?? new List<string>())
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .Select(w => $"domain:{w.Trim().TrimStart('.')}")
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (wl.Count > 0)
-            {
-                var wlArr = new JsonArray();
-                foreach (var w in wl) wlArr.Add(w);
-                rules.Add(new JsonObject
-                {
-                    ["type"] = "field",
-                    ["domain"] = wlArr,
-                    ["outboundTag"] = routing.Preset == "selected_only" ? "direct" : proxyTag
-                });
-            }
+            var adArr = new JsonArray();
+            foreach (var d in AdGuardRuleSetService.FallbackAdDomains) adArr.Add($"domain:{d}");
             rules.Add(new JsonObject
             {
                 ["type"] = "field",
-                ["domain"] = new JsonArray("geosite:category-ads-all"),
+                ["domain"] = adArr,
                 ["outboundTag"] = "block"
             });
         }
@@ -1145,12 +1070,13 @@ public sealed class ConfigGenerator
         foreach (var r in routing.CustomRules.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Value)))
         {
             var val = r.Value.Trim();
-            var target = r.Action switch
-            {
-                "direct" => "direct",
-                "block" => "block",
-                _ => proxyTag
-            };
+            string target;
+            if (r.Action == "direct") target = "direct";
+            else if (r.Action == "block") target = "block";
+            else if (r.Action == "server" && !string.IsNullOrWhiteSpace(r.TargetServerId) &&
+                     customOutboundTags != null && customOutboundTags.TryGetValue(r.TargetServerId, out var ctag))
+                target = ctag;
+            else target = proxyTag;
 
             if (r.Type == "domain_suffix")
             {
@@ -1248,7 +1174,7 @@ public sealed class ConfigGenerator
         }
 
         root["inbounds"] = BuildXrayInbounds(settings);
-        root["routing"] = BuildXrayRouting(settings, routing, proxyTag);
+        root["routing"] = BuildXrayRouting(routing, proxyTag, settings.BlockAds);
         return root.ToJsonString(WriteOpts);
     }
 
@@ -1305,6 +1231,44 @@ public sealed class ConfigGenerator
         if (Uri.TryCreate(input, UriKind.Absolute, out var u))
             return u;
         return new Uri(fallback);
+    }
+
+    internal static string ExtractCountryKey(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        if (name.Contains("АВТО", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("AUTO", StringComparison.OrdinalIgnoreCase))
+            return "auto";
+
+        // Extract ISO country code from flag emoji regional indicator pair (U+1F1E6..U+1F1FF)
+        var runes = name.EnumerateRunes().ToArray();
+        for (int i = 0; i < runes.Length - 1; i++)
+        {
+            int a = runes[i].Value;
+            int b = runes[i + 1].Value;
+            if (a is >= 0x1F1E6 and <= 0x1F1FF && b is >= 0x1F1E6 and <= 0x1F1FF)
+            {
+                return $"{(char)('a' + (a - 0x1F1E6))}{(char)('a' + (b - 0x1F1E6))}";
+            }
+        }
+
+        var lower = name.ToLowerInvariant();
+        if (lower.Contains("сша") || lower.Contains("майами") || lower.Contains("usa") || lower.Contains("united states")) return "us";
+        if (lower.Contains("герман") || lower.Contains("франкфурт") || lower.Contains("germany")) return "de";
+        if (lower.Contains("нидерланд") || lower.Contains("амстердам") || lower.Contains("netherlands")) return "nl";
+        if (lower.Contains("польш") || lower.Contains("варшав") || lower.Contains("познан") || lower.Contains("poland")) return "pl";
+        if (lower.Contains("финлянд") || lower.Contains("хельсинк") || lower.Contains("finland")) return "fi";
+        if (lower.Contains("италия") || lower.Contains("итал") || lower.Contains("милан") || lower.Contains("italy")) return "it";
+        if (lower.Contains("швеци") || lower.Contains("стокгольм") || lower.Contains("sweden")) return "se";
+        if (lower.Contains("великобритан") || lower.Contains("лондон") || lower.Contains("uk")) return "gb";
+        if (lower.Contains("франци") || lower.Contains("париж") || lower.Contains("france")) return "fr";
+        if (lower.Contains("росси") || lower.Contains("москв") || lower.Contains("russia")) return "ru";
+        if (lower.Contains("кипр") || lower.Contains("cyprus")) return "cy";
+        if (lower.Contains("турци") || lower.Contains("turkey")) return "tr";
+        if (lower.Contains("япони") || lower.Contains("japan")) return "jp";
+        if (lower.Contains("сингапур") || lower.Contains("singapore")) return "sg";
+        if (lower.Contains("казахстан") || lower.Contains("kazakhstan")) return "kz";
+        return string.Empty;
     }
 
     private static JsonArray SplitToJsonArray(string csv)
