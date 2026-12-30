@@ -84,3 +84,37 @@ Verify the built APK before publishing:
    - Use RFC 5737 documentation IPs (`203.0.113.x`) and `example.com` in unit tests.
 4. **Public Release Notes:** Write user-facing Russian notes only. Never include internal plugin names, AI tooling mentions, or raw test/linter logs in public GitHub release notes.
 5. **PowerShell Encoding:** When writing Markdown/JSON files for `gh`, always use UTF-8 **without BOM** and single-quoted here-strings (`@' ... '@`) so backticks and Cyrillic are never corrupted.
+
+## 6. Current Audit: Weak Spots, Test Gaps & Scaling Priorities
+
+*Last audited: 2026-12-30.*
+
+### Known Weak Spots & Technical Debt
+- **Windows `SystemProxyService` crash recovery:** If `Skif.exe` is killed forcefully (`taskkill /F`) while system proxy is enabled, `ProxyEnable=1` remains set in Windows registry until the user manually disables it or connects/disconnects again. Add a persisted guard file (`proxy-guard.json`) checked at startup.
+- **Android per-app multi-server routing:** Because `libv2ray.aar` reads packets from `VpnService` TUN without exposing per-packet app UIDs, per-app splitting on Android currently supports `VPN` / `Direct` natively, while multi-server routing (`action: "server"`) works for domain/IP rules. Full per-app multi-server on Android requires migrating to `sing-box` (`libbox`) or root/SOCKS per-app routing.
+- **Raw JSON + multi-server rules:** `GenerateInjectedRawSingBox` and `GenerateInjectedRawXray` currently fall back to the primary proxy tag for `action: "server"` rules instead of injecting extra `node-custom-*` outbounds.
+- **AdGuard on `xray-core`:** Windows `sing-box` uses the full local binary `adguard-dns.srs` ruleset, while `xray-core` (Windows & Android) uses the compact `FallbackAdDomains` list. Consider bundling/syncing `geosite:category-ads-all` or keeping `sing-box` as default on Windows.
+- **Android `build.gradle.kts` signing:** Local copy keeps signing passwords in-file (never pushed); migrate to `local.properties` or environment variables for consistency with the GitHub copy.
+- **Android `lint` / deprecations:** `Icons.Outlined.AltRoute` and `LocalClipboardManager` trigger deprecation warnings on newer Compose versions (replace with `Icons.AutoMirrored.Outlined.AltRoute` and `LocalClipboard`).
+- **Windows `MSB3277` warning:** `Microsoft.Web.WebView2` pulls `WindowsBase 5.0` vs `.NET 9`'s `4.0`. Harmless at runtime, worth tracking on WebView2 updates.
+- **Stale `PROGRESS.md`:** `PROGRESS.md` still references an abandoned browser experiment. Treat `AGENTS.md` and `README.md` as the source of truth (consider archiving or deleting `PROGRESS.md`).
+- **No `git` binary locally:** `gh` CLI works, but installing `git` for Windows will speed up commits, diffs, and branch-based reviews instead of uploading files one by one via GitHub Contents API.
+
+### Test Coverage Gaps (What to Cover Next)
+- **Windows (`tests/Skif.Tests`):**
+  - `StateStore`: corrupt `state.json` fallback to `.backup`, atomic save under concurrent calls.
+  - `WebBridge`: `DeleteServer` / `DeleteSubscription` resets dangling `TargetServerId`; `AutoRefreshDueSubscriptionsAsync` preserves `FolderId` and updates `SelectedServerId`.
+  - `ConfigGenerator`: `action: "server"` with `raw_singbox` and `raw_xray` primary nodes.
+  - `SubscriptionService`: `Subscription-Userinfo` header parsing, `429` error handling, placeholder/decoy IP filtering.
+  - `SystemProxyService`: restore behavior and `EnableKillSwitchBlock()`.
+- **Android (`android/app/src/test`):**
+  - `RouteTesterTest`: private IPv4 literals, domain normalization, `ads.pinterest.com`, `pinterest.com` note, `ru_direct`, `selected_only`, multi-server rule resolution.
+  - `XrayConfigBuilderTest`: `blockAds = true` injects Pinterest/ad block rule; `action = "server"` emits `node-custom-*` outbound.
+  - `StateStoreTest`: `normalize()` handles missing/null fields from older `skif_state.json` backups.
+  - `ProtocolParserTest`: `tryDecodeBase64()` on malformed/URL-safe inputs without requiring API 26+.
+
+### Scaling Priorities
+1. Add the missing Android & Windows unit tests listed above.
+2. Add startup `proxy-guard.json` recovery to Windows `SystemProxyService`.
+3. Clean up or archive the outdated browser `PROGRESS.md`.
+4. Evaluate `libbox` (`sing-box` Android core) if true per-app multi-server routing on Android becomes a top priority.
