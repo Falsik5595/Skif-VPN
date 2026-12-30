@@ -144,12 +144,18 @@ object RouteTester {
         return host == clean || host.endsWith(".$clean")
     }
 
+    private val ipv4Literal = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
+
+    // Avoid DNS lookups on the UI thread by only checking literal IPv4 addresses.
     private fun isPrivateIpv4(host: String): Boolean {
-        return try {
-            val addr = InetAddress.getByName(host)
-            addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress
-        } catch (_: Throwable) {
-            false
-        }
+        val m = ipv4Literal.matchEntire(host) ?: return false
+        val octets = m.groupValues.drop(1).map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        val (a, b) = octets
+        return a == 10 ||
+            a == 127 ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            (a == 169 && b == 254)
     }
 }
